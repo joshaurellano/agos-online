@@ -1,20 +1,22 @@
 import { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { LuArrowLeft } from 'react-icons/lu';
 import { supabase } from '../lib/supabaseClient';
 import { logger } from '../lib/logger';
 import { ErrorBanner } from '../components/ui';
+import { useModelSelection } from '../hooks/useModelSelection';
+import backtest from '../data/backtest_day1.json';
 
-// Forecast vs actual. Forecasts come from forecast_log (saved daily).
-// Actuals come from flood_log rows an official logged or confirmed
-// (source = 'official'). Auto-filled "no flood" days are left out.
+// Forecast vs actual for the model picked in the top bar.
+//
+// "Tested on past data": backtest_day1.json (made by backtest_export.py in the
+//   AI model repo) holds each model's 1-day forecast next to what the dataset
+//   recorded. Only the "test" rows (days the models never trained on) are scored.
+// "Live monitoring": forecasts saved in forecast_log vs days an official confirmed
+//   in flood_log (source = 'official').
 
-const THRESHOLDS = [
-  { value: 0.25, label: 'Advisory (25%)' },
-  { value: 0.5,  label: 'Warning (50%)' },
-  { value: 0.75, label: 'Critical (75%)' },
-];
-const LEADS = [0, 1, 2, 3];
+const LEAD = 1;                 // forecast made the day before
+const CUTOFF = backtest.cutoff; // flood predicted at 50% or higher
 
 const AMBER = '#f59e0b';
 const RESULT = {
@@ -22,27 +24,70 @@ const RESULT = {
   miss:  { label: 'Missed',      color: 'var(--red)' },
   false: { label: 'False alarm', color: AMBER },
   ok:    { label: 'Correct',     color: 'var(--text-secondary)' },
+  none:  { label: 'No forecast saved', color: 'var(--text-secondary)' },
 };
 
-const pct = (v) => (v == null ? '—' : `${(v * 100).toFixed(0)}%`);
-const ratio = (a, b) => (b === 0 ? null : a / b);
+const pct = (v) => `${Math.round(v * 100)}%`;
 
-function exportCSV(rows, lead, threshold) {
+function classify(predicted, flooded) {
+  return predicted && flooded ? 'hit' : !predicted && flooded ? 'miss' : predicted ? 'false' : 'ok';
+}
+
+// ── Past-data test, straight from the backtest file ──────────────────────
+const COL = Object.fromEntries(backtest.columns.map((c, i) => [c, i]));
+const TEST_ROWS = backtest.rows.filter(r => r[COL.split] === 'test');
+const TEST_START = new Date(backtest.test_start + 'T00:00:00');
+const TEST_END = new Date(TEST_ROWS[TEST_ROWS.length - 1][COL.date] + 'T00:00:00');
+const monthYear = (d) => d.toLocaleDateString('en-PH', { month: 'short', year: 'numeric' });
+const TEST_PERIOD = `${monthYear(TEST_START)} – ${monthYear(TEST_END)}`;
+
+function testRowsFor(modelKey) {
+  return TEST_ROWS.map(r => {
+    const probability = r[COL[modelKey]];
+    const flooded = r[COL.actual] === 1;
+    return { date: r[COL.date], probability, flooded, result: classify(probability > CUTOFF, flooded) };
+  });
+}
+
+function scoreOf(rows) {
+  const c = { hit: 0, miss: 0, false: 0, ok: 0 };
+  rows.forEach(r => { c[r.result] += 1; });
+  const floods = c.hit + c.miss;
+  return {
+    days: rows.length,
+    floods,
+    caught: c.hit,
+    falseAlarms: c.false,
+    dry: rows.length - floods,
+  };
+}
+
+const caughtText = (s) => (s.floods === 0 ? '—' : `${s.caught} of ${s.floods}`);
+
+function statsOf(s) {
+  return [
+    ['Days checked', s.days, `${s.floods} with a flood, ${s.dry} without`],
+    ['Floods caught', caughtText(s), s.floods ? pct(s.caught / s.floods) : null],
+    ['False alarms', s.falseAlarms, s.dry ? `of ${s.dry} dry days` : null],
+  ];
+}
+
+function exportCSV(rows, modelKey) {
   const csv = [
-    ['Date', 'Forecast', 'Flood', 'Result'].join(','),
-    ...rows.map(r => [r.date, r.probability.toFixed(3), r.flooded ? 'Yes' : 'No', RESULT[r.result].label].join(',')),
+    ['Date', 'Forecast', 'Actual', 'Result'].join(','),
+    ...rows.map(r => [r.date, pct(r.probability), r.flooded ? 'Flood' : 'No flood', RESULT[r.result].label].join(',')),
   ].join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `agos_forecast_vs_actual_lead${lead}_${Math.round(threshold * 100)}.csv`;
+  a.download = `agos_forecast_vs_actual_${modelKey}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
 
 // PDF is built on click, so the PDF libraries stay out of the main bundle.
-async function exportPDF({ rows, metrics, counts, lead, threshold }) {
+async function exportPDF({ modelLabel, testStats, modelScores, liveStats, rows }) {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([
     import('jspdf'),
     import('jspdf-autotable'),
@@ -58,43 +103,48 @@ async function exportPDF({ rows, metrics, counts, lead, threshold }) {
     headStyles: { fillColor: HEAD_BG, textColor: INK, fontStyle: 'bold' },
     theme: 'grid',
   };
-  const leadText = lead === 0 ? 'Same day' : `${lead} day${lead > 1 ? 's' : ''} before`;
+  const statBody = (stats) => stats.map(([label, value, sub]) => [label, sub ? `${value} (${sub})` : String(value)]);
 
   doc.setFont('helvetica', 'bold').setFontSize(15).setTextColor(...INK);
   doc.text('AGOS Forecast vs Actual', margin, 54);
   doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(90, 110, 135);
   doc.text(
-    `Lead time: ${leadText}   |   Flood predicted at: ${Math.round(threshold * 100)}% or higher   |   Generated: ${new Date().toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric' })}`,
+    `${modelLabel} model   |   Forecast made ${LEAD} day before   |   Flood predicted at ${Math.round(CUTOFF * 100)}% or higher   |   Generated: ${new Date().toLocaleDateString('en-PH', { year: 'numeric', month: 'long', day: 'numeric' })}`,
     margin, 70,
   );
-  doc.text('Only days confirmed by an official in the Flood Log are included.', margin, 83);
+  doc.text('Flood means moderate or worse. Past-data test used recorded weather, so live results may be lower.', margin, 83);
+  doc.text(`The day table lists days with a flood or a warning only (${rows.length} of ${testStats[0][1]} days checked).`, margin, 96);
 
   autoTable(doc, {
     ...common,
-    startY: 98,
-    head: [['Measure', 'Value']],
-    body: metrics.map(([label, value]) => [label, String(value)]),
+    startY: 110,
+    head: [[`Tested on past data (${TEST_PERIOD})`, '']],
+    body: statBody(testStats),
     columnStyles: { 0: { cellWidth: 200, fontStyle: 'bold' } },
   });
 
   autoTable(doc, {
     ...common,
     startY: doc.lastAutoTable.finalY + 14,
-    head: [['', 'Flood', 'No flood']],
-    body: [
-      ['Predicted', counts.hit, counts.false],
-      ['Not predicted', counts.miss, counts.ok],
-    ],
-    columnStyles: { 0: { fontStyle: 'bold' } },
+    head: [['Model', 'Floods caught', 'False alarms']],
+    body: modelScores.map(m => [m.label, `${caughtText(m.score)} (${m.score.floods ? pct(m.score.caught / m.score.floods) : '—'})`, String(m.score.falseAlarms)]),
   });
+
+  if (liveStats) {
+    autoTable(doc, {
+      ...common,
+      startY: doc.lastAutoTable.finalY + 14,
+      head: [['Live monitoring (since launch)', '']],
+      body: statBody(liveStats),
+      columnStyles: { 0: { cellWidth: 200, fontStyle: 'bold' } },
+    });
+  }
 
   autoTable(doc, {
     ...common,
     startY: doc.lastAutoTable.finalY + 14,
     head: [['Date', 'Forecast', 'Actual', 'Result']],
-    body: [...rows].reverse().map(r => [
-      r.date, `${Math.round(r.probability * 100)}%`, r.flooded ? 'Flood' : 'No flood', RESULT[r.result].label,
-    ]),
+    body: rows.map(r => [r.date, pct(r.probability), r.flooded ? 'Flood' : 'No flood', RESULT[r.result].label]),
   });
 
   const pages = doc.internal.getNumberOfPages();
@@ -105,187 +155,286 @@ async function exportPDF({ rows, metrics, counts, lead, threshold }) {
     doc.setFont('helvetica', 'normal').setFontSize(8).setTextColor(90, 110, 135);
     doc.text(`Page ${i} of ${pages}`, w - margin, h - 28, { align: 'right' });
   }
-  doc.save(`agos_forecast_vs_actual_lead${lead}_${Math.round(threshold * 100)}.pdf`);
+  doc.save('agos_forecast_vs_actual.pdf');
 }
 
 const cell = { padding: '8px 12px', borderBottom: '1px solid var(--border, rgba(128,128,128,0.25))' };
-const selectStyle = {
-  padding: '7px 10px', borderRadius: 8, fontSize: '0.85rem',
-  background: 'var(--bg-card, transparent)', color: 'var(--text-primary)',
-  border: '1px solid var(--border, rgba(128,128,128,0.4))',
-};
+const muted = { fontSize: '0.78rem', color: 'var(--text-secondary)' };
+
+function StatCard({ title, note, stats, children }) {
+  return (
+    <div className="card" style={{ padding: 16 }}>
+      {title && <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{title}</div>}
+      {note && <div style={{ ...muted, marginBottom: 12 }}>{note}</div>}
+      {children ?? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: 12 }}>
+          {stats.map(([label, value, sub]) => (
+            <div key={label}>
+              <div style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--text-primary)' }}>{value}</div>
+              <div style={muted}>{label}</div>
+              {sub && <div style={muted}>{sub}</div>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Section({ title, note, first, children }) {
+  return (
+    <section style={{ marginBottom: 16, paddingTop: 0, borderTop: first ? 'none' : '2px solid var(--border, rgba(128,128,128,0.35))' }}>
+      <h2 style={{ fontSize: '1.1rem', margin: 0, color: 'var(--text-primary)' }}>{title}</h2>
+      <p style={{ ...muted, margin: '2px 0 12px' }}>{note}</p>
+      {children}
+    </section>
+  );
+}
+
+function ResultTable({ rows, loading, emptyText }) {
+  return (
+    <div className="card" style={{ padding: 0, overflow: 'auto', maxHeight: 360 }}>
+      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem', color: 'var(--text-primary)' }}>
+        <thead>
+          <tr style={{ color: 'var(--text-secondary)', textAlign: 'left' }}>
+            <th style={cell}>Date</th><th style={cell}>Forecast</th><th style={cell}>Actual</th><th style={cell}>Result</th>
+          </tr>
+        </thead>
+        <tbody>
+          {loading && <tr><td style={cell} colSpan={4}>Loading...</td></tr>}
+          {!loading && rows.length === 0 && <tr><td style={cell} colSpan={4}>{emptyText}</td></tr>}
+          {rows.map(r => (
+            <tr key={r.date}>
+              <td style={cell}>{r.date}</td>
+              <td style={cell}>
+                {r.probability == null ? '—' : (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ width: 40 }}>{pct(r.probability)}</span>
+                    <div style={{ flex: 1, minWidth: 60, maxWidth: 140, height: 8, borderRadius: 4, background: 'rgba(128,128,128,0.25)' }}>
+                      <div style={{ width: pct(r.probability), height: '100%', borderRadius: 4, background: RESULT[r.result].color }} />
+                    </div>
+                  </div>
+                )}
+              </td>
+              <td style={{ ...cell, fontWeight: r.flooded ? 600 : 400 }}>{r.flooded ? 'Flood' : 'No flood'}</td>
+              <td style={{ ...cell, color: RESULT[r.result].color, fontWeight: 600 }}>{RESULT[r.result].label}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 export default function ForecastAccuracyPage() {
   const navigate = useNavigate();
   const goBack = () => (window.history.state?.idx > 0 ? navigate(-1) : navigate('/reports'));
-  const [lead, setLead] = useState(1);
-  const [threshold, setThreshold] = useState(0.5);
+  const { modelKey, activeModel, options } = useModelSelection();
+
   const [forecasts, setForecasts] = useState([]);
   const [actuals, setActuals] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [showAll, setShowAll] = useState(false);
+  const [tab, setTab] = useState('past');
 
-  // Actual flood record (once)
+  // ── Tested on past data (no network) ───────────────────────────────────
+  const testRows = useMemo(() => testRowsFor(modelKey), [modelKey]);
+  const testScore = useMemo(() => scoreOf(testRows), [testRows]);
+  const modelScores = useMemo(
+    () => options.map(o => ({ key: o.key, label: o.label, score: scoreOf(testRowsFor(o.key)) })),
+    [options],
+  );
+  // Only the days worth reading: floods and false alarms, newest first
+  const eventRows = useMemo(() => testRows.filter(r => r.result !== 'ok').reverse(), [testRows]);
+  const allRows = useMemo(() => [...testRows].reverse(), [testRows]);
+  const shownRows = showAll ? allRows : eventRows;
+
+  // ── Live: official flood record ────────────────────────────────────────
   useEffect(() => {
-    supabase.from('flood_log').select('log_date, flooded, source').then(({ data, error: err }) => {
-      if (err) { logger.error('flood_log fetch error:', err.message); setError('Could not load the flood log.'); return; }
-      setActuals(data ?? []);
-    });
+    // Supabase caps one request at 1000 rows, so read the log in pages.
+    (async () => {
+      const PAGE = 1000;
+      const all = [];
+      for (let from = 0; ; from += PAGE) {
+        const { data, error: err } = await supabase
+          .from('flood_log')
+          .select('log_date, flooded, source')
+          .order('log_date', { ascending: true })
+          .range(from, from + PAGE - 1);
+        if (err) { logger.error('flood_log fetch error:', err.message); setError('Could not load the flood log.'); return; }
+        all.push(...(data ?? []));
+        if (!data || data.length < PAGE) break;
+      }
+      setActuals(all);
+    })();
   }, []);
 
-  // Forecasts for the chosen lead time
+  // ── Live: saved forecasts for the selected model ───────────────────────
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    supabase
-      .from('forecast_log')
-      .select('target_date, probability')
-      .eq('lead_days', lead)
-      .eq('model_key', 'gru')
-      .order('target_date', { ascending: true })
-      .limit(2000)
-      .then(({ data, error: err }) => {
+    setForecasts([]);
+    (async () => {
+      const PAGE = 1000;
+      const all = [];
+      for (let from = 0; ; from += PAGE) {
+        const { data, error: err } = await supabase
+          .from('forecast_log')
+          .select('target_date, probability')
+          .eq('lead_days', LEAD)
+          .eq('model_key', modelKey)
+          .order('target_date', { ascending: true })
+          .range(from, from + PAGE - 1);
         if (cancelled) return;
-        if (err) { logger.error('forecast_log fetch error:', err.message); setError('Could not load the forecast log.'); }
-        else { setError(''); setForecasts(data ?? []); }
-        setLoading(false);
-      });
+        if (err) { logger.error('forecast_log fetch error:', err.message); setError('Could not load the forecast log.'); setLoading(false); return; }
+        all.push(...(data ?? []));
+        if (!data || data.length < PAGE) break;
+      }
+      setForecasts(all);
+      setLoading(false);
+    })();
     return () => { cancelled = true; };
-  }, [lead]);
+  }, [modelKey]);
 
-  const { rows, counts, unconfirmed } = useMemo(() => {
+  const { liveRows, liveScore, scoredCount, unconfirmed } = useMemo(() => {
     const official = new Map(actuals.filter(a => a.source === 'official').map(a => [a.log_date, a.flooded]));
+    const forecastDates = new Set(forecasts.map(f => f.target_date));
     const out = [];
     for (const f of forecasts) {
       if (!official.has(f.target_date)) continue;
       const probability = Number(f.probability);
-      const predicted = probability >= threshold;
       const flooded = official.get(f.target_date);
-      const result = predicted && flooded ? 'hit' : !predicted && flooded ? 'miss' : predicted ? 'false' : 'ok';
-      out.push({ date: f.target_date, probability, predicted, flooded, result });
+      out.push({ date: f.target_date, probability, flooded, result: classify(probability >= CUTOFF, flooded) });
     }
-    const c = { hit: 0, miss: 0, false: 0, ok: 0 };
-    out.forEach(r => { c[r.result] += 1; });
-    const logged = new Set(official.keys());
-    const pending = forecasts.filter(f => !logged.has(f.target_date)).length;
-    return { rows: out, counts: c, unconfirmed: pending };
-  }, [forecasts, actuals, threshold]);
+    // Days an official logged that have no saved forecast: shown so the log is visibly received
+    const unscored = [...official]
+      .filter(([date]) => !forecastDates.has(date))
+      .map(([date, flooded]) => ({ date, probability: null, flooded, result: 'none' }));
+    const rows = [...out, ...unscored].sort((x, y) => y.date.localeCompare(x.date)).slice(0, 60);
+    const pending = forecasts.filter(f => !official.has(f.target_date)).length;
+    return { liveRows: rows, liveScore: scoreOf(out), scoredCount: out.length, unconfirmed: pending };
+  }, [forecasts, actuals]);
 
-  const n = rows.length;
-  const floodDays = counts.hit + counts.miss;
-  const hitRate = ratio(counts.hit, floodDays);
-  const precision = ratio(counts.hit, counts.hit + counts.false);
-  const falseAlarm = precision == null ? null : 1 - precision;
-  const accuracy = ratio(counts.hit + counts.ok, n);
-  const f1 = hitRate != null && precision != null && hitRate + precision > 0
-    ? (2 * hitRate * precision) / (hitRate + precision) : null;
-
-  const metrics = [
-    ['Days compared', n],
-    ['Flood days', floodDays],
-    ['Hit rate', pct(hitRate)],
-    ['False alarm rate', pct(falseAlarm)],
-    ['Precision', pct(precision)],
-    ['F1', f1 == null ? '—' : f1.toFixed(2)],
-    ['Accuracy', pct(accuracy)],
-  ];
+  const testStats = statsOf(testScore);
+  const liveStats = scoredCount > 0 ? statsOf(liveScore) : null;
 
   return (
     <div style={{ maxWidth: 960, margin: '0 auto' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 6, flexWrap: 'wrap' }}>
         <button type="button" className="btn btn-ghost" onClick={goBack}>
           <LuArrowLeft size={16} aria-hidden="true" /> Back
         </button>
         <h1 style={{ fontSize: '1.3rem', margin: 0 }}>Forecast vs Actual</h1>
+        <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
+          <button type="button" className="confirm-btn" onClick={() => exportCSV(testRows, modelKey)}>
+            Export CSV
+          </button>
+          <button
+            type="button"
+            className="confirm-btn"
+            onClick={() => exportPDF({ modelLabel: activeModel.label, testStats, modelScores, liveStats, rows: eventRows })}
+          >
+            Export PDF
+          </button>
+        </div>
       </div>
+      <p style={{ margin: '0 0 14px', ...muted }}>
+        {activeModel.label} model. Forecast made {LEAD} day before. Flood predicted at {Math.round(CUTOFF * 100)}% or higher.
+      </p>
 
       {error && <ErrorBanner>{error}</ErrorBanner>}
 
-      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 14 }}>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-          Lead time
-          <select style={selectStyle} value={lead} onChange={e => setLead(Number(e.target.value))}>
-            {LEADS.map(l => <option key={l} value={l}>{l === 0 ? 'Same day' : `${l} day${l > 1 ? 's' : ''} before`}</option>)}
-          </select>
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-          Flood predicted at
-          <select style={selectStyle} value={threshold} onChange={e => setThreshold(Number(e.target.value))}>
-            {THRESHOLDS.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
-          </select>
-        </label>
-        <button
-          type="button"
-          className="confirm-btn"
-          style={{ alignSelf: 'flex-end' }}
-          disabled={n === 0}
-          onClick={() => exportCSV(rows, lead, threshold)}
-        >
-          Export CSV
-        </button>
-        <button
-          type="button"
-          className="confirm-btn"
-          style={{ alignSelf: 'flex-end' }}
-          disabled={n === 0}
-          onClick={() => exportPDF({ rows, metrics, counts, lead, threshold })}
-        >
-          Export PDF
-        </button>
+      <div role="tablist" style={{ display: 'flex', gap: 4, borderBottom: '2px solid var(--border, rgba(128,128,128,0.35))', marginBottom: 16 }}>
+        {[['past', 'Tested on past data'], ['live', 'Live monitoring']].map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            className="btn btn-ghost"
+            onClick={() => setTab(key)}
+            style={{ fontWeight: tab === key ? 700 : 400, borderRadius: 0, marginBottom: -2, borderBottom: `3px solid ${tab === key ? 'var(--text-primary)' : 'transparent'}` }}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
-      <div className="card" style={{ padding: 16, marginBottom: 14 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 14 }}>
-          {metrics.map(([label, value]) => (
-            <div key={label}>
-              <div style={{ fontSize: '1.4rem', fontWeight: 700, color: 'var(--text-primary)' }}>{value}</div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{label}</div>
+      {tab === 'live' && (
+      <Section first title="Live monitoring" note="Since launch. Forecasts the system saved, checked against days an official logged in the Flood Log.">
+        <StatCard stats={liveStats ?? []}>
+          {liveStats ? undefined : (
+            <div style={{ fontSize: '0.9rem', color: 'var(--text-primary)' }}>
+              <div style={{ fontWeight: 600 }}>{liveRows.length > 0 ? 'Logged days have no saved forecast' : 'No confirmed days yet'}</div>
+              {unconfirmed > 0 && (
+                <div style={{ ...muted, marginTop: 4 }}>
+                  {unconfirmed} day{unconfirmed > 1 ? 's' : ''} waiting for confirmation in the{' '}
+                  <Link to="/reports" className="fl-link">Flood Log</Link>
+                </div>
+              )}
             </div>
-          ))}
+          )}
+        </StatCard>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', margin: '14px 0 8px' }}>
+          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>By day</div>
+          <Link to="/reports" className="fl-link" style={{ marginLeft: 'auto', fontSize: '0.85rem' }}>Open Flood Log</Link>
         </div>
-      </div>
-
-      <div className="card" style={{ padding: 16, marginBottom: 14 }}>
-        <table style={{ borderCollapse: 'collapse', fontSize: '0.85rem', color: 'var(--text-primary)' }}>
-          <thead>
-            <tr style={{ color: 'var(--text-secondary)', textAlign: 'left' }}>
-              <th style={cell}></th><th style={cell}>Flood</th><th style={cell}>No flood</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><td style={cell}>Predicted</td><td style={cell}>{counts.hit}</td><td style={cell}>{counts.false}</td></tr>
-            <tr><td style={cell}>Not predicted</td><td style={cell}>{counts.miss}</td><td style={cell}>{counts.ok}</td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
-        <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem', color: 'var(--text-primary)' }}>
-          <thead>
-            <tr style={{ color: 'var(--text-secondary)', textAlign: 'left' }}>
-              <th style={cell}>Date</th><th style={cell}>Forecast</th><th style={cell}>Actual</th><th style={cell}>Result</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading && <tr><td style={cell} colSpan={4}>Loading...</td></tr>}
-            {!loading && n === 0 && <tr><td style={cell} colSpan={4}>No matching days yet.</td></tr>}
-            {[...rows].reverse().map(r => (
-              <tr key={r.date}>
-                <td style={cell}>{r.date}</td>
-                <td style={cell}>{pct(r.probability)}</td>
-                <td style={cell}>{r.flooded ? 'Flood' : 'No flood'}</td>
-                <td style={{ ...cell, color: RESULT[r.result].color, fontWeight: 600 }}>{RESULT[r.result].label}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      {unconfirmed > 0 && (
-        <p style={{ marginTop: 10, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-          {unconfirmed} forecast day{unconfirmed > 1 ? 's' : ''} not yet confirmed in the Flood Log.
-        </p>
+        <ResultTable rows={liveRows} loading={loading} emptyText="Nothing logged yet. Days confirmed in the Flood Log appear here." />
+      </Section>
       )}
+
+      {tab === 'past' && (
+      <Section first title="Tested on past data" note={`${TEST_PERIOD}. The models were replayed on days they never trained on. These are not live forecasts.`}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14, margin: '0 0 14px', alignItems: 'start' }}>
+        <StatCard stats={testStats} />
+
+        <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem', color: 'var(--text-primary)' }}>
+            <thead>
+              <tr style={{ color: 'var(--text-secondary)', textAlign: 'left' }}>
+                <th style={cell}>Model</th><th style={cell}>Floods caught</th><th style={cell}>False alarms</th>
+              </tr>
+            </thead>
+            <tbody>
+              {modelScores.map(m => (
+                <tr key={m.key} style={{ fontWeight: m.key === modelKey ? 700 : 400 }}>
+                  <td style={cell}>{m.label}</td>
+                  <td style={cell}>{caughtText(m.score)} ({m.score.floods ? pct(m.score.caught / m.score.floods) : '—'})</td>
+                  <td style={cell}>{m.score.falseAlarms}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '0 0 8px' }}>
+          <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>By day</div>
+          <div style={muted}>Showing {shownRows.length} of {testRows.length} days</div>
+          <div style={{ display: 'flex', gap: 6, marginLeft: 'auto' }}>
+            {[[false, 'Days with a flood or a warning'], [true, 'All days']].map(([val, label]) => (
+              <button
+                key={label}
+                type="button"
+                className="btn btn-ghost"
+                aria-pressed={showAll === val}
+                onClick={() => setShowAll(val)}
+                style={{ fontWeight: showAll === val ? 700 : 400, textDecoration: showAll === val ? 'underline' : 'none' }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div style={{ ...muted, margin: '0 0 8px' }}>Rows marked No flood are false alarms: the model warned, but no moderate or worse flood was recorded.</div>
+        <ResultTable rows={shownRows} loading={false} emptyText="No flood days in the test period." />
+      </Section>
+      )}
+
+      <p style={{ marginTop: 14, ...muted }}>
+        Flood means moderate or worse. The past-data test used recorded weather, so live results may be lower.
+      </p>
     </div>
   );
 }
