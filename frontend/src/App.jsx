@@ -25,8 +25,7 @@ const KnowYourHazardsPage = lazy(() => import('./pages/KnowYourHazardsPage'));
 const ReportsPage = lazy(() => import('./pages/ReportsPage'));
 const TeamChatPage = lazy(() => import('./pages/TeamChatPage'));
 const CommunityReportsPage = lazy(() => import('./pages/CommunityReportsPage'));
-const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'));
-const ForecastAccuracyPage = lazy(() => import('./pages/ForecastAccuracyPage'));
+const ModelPage = lazy(() => import('./pages/ModelPage'));
 const AlertsLogPage = lazy(() => import('./pages/AlertsLogPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const HelpPage = lazy(() => import('./pages/HelpPage'));
@@ -63,16 +62,14 @@ function App() {
                 {/* Evacuation Map was merged into Know Your Risk; keep old links/bookmarks working. */}
                 <Route path="/evacuation-map" element={<Navigate to="/know-your-hazards" replace />} />
                 <Route path="/know-your-hazards" element={<KnowYourHazardsPage />} />
-                <Route path="/analytics" element={
+                {/* ML Analytics and Forecast vs Actual were merged into one Model page. */}
+                <Route path="/model" element={
                   <AdminRoute>
-                    <AnalyticsPage />
+                    <ModelPage />
                   </AdminRoute>
                 } />
-                <Route path="/forecast-accuracy" element={
-                  <AdminRoute>
-                    <ForecastAccuracyPage />
-                  </AdminRoute>
-                } />
+                <Route path="/analytics" element={<Navigate to="/model?tab=how" replace />} />
+                <Route path="/forecast-accuracy" element={<Navigate to="/model?tab=accuracy" replace />} />
                 <Route path="/alerts-log"    element={<AlertsLogPage />} />
                 <Route path="/settings"      element={<SettingsPage />} />
                 <Route path="/help"          element={<HelpPage />} />

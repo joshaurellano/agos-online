@@ -1,27 +1,16 @@
-import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Swal from 'sweetalert2';
 import { useAuth } from '../hooks/useAuth';
-import { useTheme } from '../hooks/useTheme';
 import { useLanguage } from '../hooks/useLanguage';
 import { useDataSource } from '../hooks/useDataSource';
-import { useModelSelection } from '../hooks/useModelSelection';
 import { isAdmin } from '../lib/roles';
-import { LuMenu, LuSun, LuMoon, LuLogIn, LuCpu, LuCircleHelp } from 'react-icons/lu';
+import { LuMenu } from 'react-icons/lu';
 
 export default function Topbar({ title, onMenuClick, menuOpen, alertLevel }) {
   const { user } = useAuth();
   const navigate = useNavigate();
-  const { theme, toggleTheme } = useTheme();
   const { t } = useLanguage();
   const { isMock, toggleDataSource } = useDataSource();
-  const { modelKey, setModelKey, options: modelOptions } = useModelSelection();
-  const [time, setTime] = useState(new Date());
-
-  useEffect(() => {
-    const id = setInterval(() => setTime(new Date()), 30_000);
-    return () => clearInterval(id);
-  }, []);
 
   const levelColors = { NORMAL: '#22c55e', ADVISORY: '#eab308', WARNING: '#f97316', CRITICAL: '#ef4444' };
   const levelColor = levelColors[alertLevel] || '#22c55e';
@@ -75,53 +64,19 @@ export default function Topbar({ title, onMenuClick, menuOpen, alertLevel }) {
           </h1>
           <div className="topbar-sub">Barangay Triangulo, Naga City · Bicol Region</div>
         </div>
-        <span
+        <button
+          type="button"
           className="topbar-status hide-mobile"
-          style={{ '--lvl': levelColor }}
-          role="status"
-          title={t(`alertLevel.${alertLevel}.desc`)}
+          style={{ '--lvl': levelColor, cursor: 'pointer', font: 'inherit' }}
+          title={`${t(`alertLevel.${alertLevel}.desc`)} (tap for what each level means)`}
+          onClick={() => navigate('/help#help-levels-title')}
         >
           <span className="topbar-status-dot" aria-hidden="true" />
           {t(`alertLevel.${alertLevel}.name`)}
-        </span>
+        </button>
       </div>
 
       <div className="topbar-controls">
-
-        {/* Algorithm switcher — GRU / LSTM / CNN. All three are trained on
-            the same scaler/feature contract, so switching here just tells
-            the backend which encoder-decoder to run; every page reading
-            from useModelPrediction/useFloodForecast14Day updates to match. */}
-        <div
-          className="hide-mobile topbar-model"
-          role="group"
-          aria-label="Forecast model"
-          title="Compare results from different trained models, like the model picker in weather apps"
-        >
-          <span className="topbar-model-label"><LuCpu size={14} aria-hidden="true" /> Model</span>
-          {modelOptions.map((opt) => (
-            <button
-              key={opt.key}
-              onClick={() => setModelKey(opt.key)}
-              title={opt.fullLabel}
-              aria-pressed={modelKey === opt.key}
-              className="topbar-model-btn"
-              style={modelKey === opt.key ? { background: opt.color, color: '#0d1f3c' } : undefined}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Phones: same choice as a compact dropdown */}
-        <select
-          value={modelKey}
-          onChange={e => setModelKey(e.target.value)}
-          aria-label="Forecast model"
-          className="topbar-select topbar-model-select"
-        >
-          {modelOptions.map(opt => <option key={opt.key} value={opt.key}>{opt.label}</option>)}
-        </select>
 
         {/* Dev-only, admin-only: Live / Mock data source toggle.
             import.meta.env.DEV is Vite's build-time flag — true in `npm run dev`
@@ -148,56 +103,6 @@ export default function Topbar({ title, onMenuClick, menuOpen, alertLevel }) {
           </button>
         )}
 
-        {/* Help center */}
-        <button
-          type="button"
-          className="topbar-help"
-          onClick={() => navigate('/help')}
-          title="Help"
-          aria-label="Open help"
-        >
-          <LuCircleHelp size={18} aria-hidden="true" />
-        </button>
-
-        {/* Dark / Light toggle */}
-        <button
-          className="theme-toggle hide-mobile"
-          role="switch"
-          aria-checked={theme === 'dark'}
-          onClick={toggleTheme}
-          title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-          aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-        >
-          <LuSun className="theme-ico sun" size={13} aria-hidden="true" />
-          <LuMoon className="theme-ico moon" size={13} aria-hidden="true" />
-          <span className="theme-toggle-knob" aria-hidden="true" />
-        </button>
-
-        {/* Date and time, one line, no ticking seconds */}
-        <div className="hide-mobile hide-tablet topbar-clock">
-          <span className="topbar-clock-time">
-            {time.toLocaleTimeString('en-PH', { hour: 'numeric', minute: '2-digit' })}
-          </span>
-          <span className="topbar-clock-date">
-            {time.toLocaleDateString('en-PH', { weekday: 'short', month: 'short', day: 'numeric' })}
-          </span>
-        </div>
-
-        {/* Sign-in — the app is fully browsable without an account (this
-            is a public early-warning tool); logging in only unlocks
-            staff/admin actions (dispatching alerts, moderating reports,
-            registering accounts). Shown in place of nothing when signed
-            out; once signed in, the account panel lives in the Sidebar
-            instead of duplicating it up here. */}
-        {!user && (
-          <button
-            className="btn topbar-signin hide-mobile"
-            onClick={() => navigate('/login')}
-          >
-            <LuLogIn size={15} aria-hidden="true" />
-            Staff sign in
-          </button>
-        )}
       </div>
 
     </div>

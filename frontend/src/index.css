@@ -1738,8 +1738,6 @@ body { background: radial-gradient(1200px 600px at 70% -10%, color-mix(in srgb, 
 
 
 /* ── Dashboard layout: KPI row, chart pair, map + side column ── */
-.kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
-@media (max-width: 1100px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }
 .dash-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
 .dash-grid-2 > .card { margin-bottom: 0 !important; }
 .dash-grid-2 > .card:only-child { grid-column: 1 / -1; }
@@ -1826,7 +1824,14 @@ body { background: radial-gradient(1200px 600px at 70% -10%, color-mix(in srgb, 
   border-radius: 8px; border: 1px solid var(--blue-border); background: transparent; color: var(--text-primary); cursor: pointer; }
 .fl-icon-btn:hover:not(:disabled) { background: var(--blue-mid); border-color: var(--accent); }
 .fl-icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-.fl-tools { display: flex; gap: 8px; }
+.fl-month-pick { display: flex; gap: 6px; }
+.fl-select { padding: 7px 10px; border-radius: 8px; border: 1px solid var(--blue-border); background: transparent;
+  color: var(--text-primary); font-family: var(--font-display); font-weight: 700; font-size: 0.95rem; cursor: pointer; }
+.fl-select:hover { border-color: var(--accent); }
+.fl-select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
+.fl-select option { color: #111; }
+.fl-jump { font-weight: 500; font-size: 0.85rem; font-family: inherit; }
+.fl-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .fl-tool { padding: 7px 14px; font-size: 0.85rem; color: var(--text-primary); }
 .fl-tool:disabled { opacity: 0.45; cursor: not-allowed; }
 
@@ -1933,6 +1938,7 @@ body { background: radial-gradient(1200px 600px at 70% -10%, color-mix(in srgb, 
   .fl-day-tag { font-size: 0.62rem; }
   .fl-day-zones { font-size: 0.58rem; }
   .fl-month-name { min-width: 130px; font-size: 1.05rem; }
+  .fl-select { font-size: 0.85rem; padding: 6px 8px; }
 }
 
 /* ── Stale-data banner (StaleDataBanner.jsx) ─────────────────────────────

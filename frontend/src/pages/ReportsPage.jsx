@@ -118,7 +118,7 @@ function ForecastBox({ forecast, entry, admin }) {
           </div>
         </>
       )}
-      {admin && <Link to="/forecast-accuracy" className="fl-link" style={{ display: 'inline-block', marginTop: 8 }}>Full results</Link>}
+      {admin && <Link to="/model?tab=accuracy" className="fl-link" style={{ display: 'inline-block', marginTop: 8 }}>Full results</Link>}
     </div>
   );
 }

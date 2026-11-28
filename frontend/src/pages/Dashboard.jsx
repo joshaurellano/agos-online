@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { SectionLabel, ErrorBanner, ExpandableMapFrame, MapRecenterButton, TabBar } from '../components/ui';
 import Swal from 'sweetalert2';
 import { MapContainer, TileLayer, Polygon as LeafletPolygon, Polyline as LeafletPolyline, Tooltip as LeafletTooltip, Marker as LeafletMarker, Popup as LeafletPopup } from 'react-leaflet';
@@ -38,7 +38,6 @@ import { logger } from '../lib/logger';
 import { friendlyError } from '../lib/errors';
 
 // Lazy: pulls in MapLibre and the building footprints only when the 3D map is shown.
-const FloodMap3D = lazy(() => import('../components/FloodMap3D'));
 import RainOverlay from '../components/RainOverlay';
 import WindDirectionArrow, { degToCardinal } from '../components/WindDirectionArrow';
 import WeatherForecast from '../components/WeatherForecast';
@@ -629,7 +628,7 @@ function CommunityTrustStrip() {
 // panel than a consumer app widget.
 function ConditionsStrip({ items }) {
   return (
-    <div className="kpi-grid" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
+    <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
       {items.map((it) => (
         <div key={it.label} className="kpi-card">
           <div className="kpi-card-label">{it.label}</div>
@@ -640,7 +639,8 @@ function ConditionsStrip({ items }) {
               </span>
               {it.unit && <span className="kpi-card-unit">{it.unit}</span>}
             </div>
-            {it.sparkline && it.sparkline.length >= 2 && (
+            {/* A flat line says nothing, so only draw the trend when it moves */}
+            {it.sparkline && it.sparkline.length >= 2 && Math.max(...it.sparkline) > Math.min(...it.sparkline) && (
               <Sparkline data={it.sparkline} color={it.color || 'var(--accent)'} width={96} height={34} />
             )}
           </div>
@@ -962,66 +962,6 @@ function FloodMap({ currentAlert, rainfallMm, condition, windSignal, windDirecti
 }
 
 
-function AlertLevelTable({ currentAlert }) {
-  const levels = [
-    { key: 'NORMAL',   range: '< 25%',     action: 'Keep drains clear. Carry on as usual.' },
-    { key: 'ADVISORY', range: '25 – 49%', action: 'Keep drains clear. Charge your phone. Check updates.' },
-    { key: 'WARNING',  range: '50 – 74%', action: 'Move valuables and vehicles higher. Avoid low roads.' },
-    { key: 'CRITICAL', range: '≥ 75%',     action: 'Pack your go-bag. Avoid floodwater. Follow barangay announcements.' },
-  ];
-  return (
-    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.74rem' }}>
-      <thead>
-        <tr style={{ borderBottom: '1px solid var(--blue-border)' }}>
-          {['Level', 'Chance', 'What to do'].map((h, i) => (
-            <th key={h} style={{
-              textAlign: 'left', padding: '0 8px 8px', fontSize: '0.6rem',
-              fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase',
-              color: 'var(--text-muted)', width: i === 1 ? 90 : undefined,
-            }}>
-              {h}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {levels.map(({ key, range, action }) => {
-          const info = ALERT_LEVELS[key];
-          const isCurrent = currentAlert === key;
-          return (
-            <tr key={key} style={{
-              background: isCurrent ? `${info.color}12` : 'transparent',
-              borderBottom: '1px solid var(--blue-border)',
-            }}>
-              <td style={{ padding: '9px 8px', whiteSpace: 'nowrap' }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ width: 9, height: 9, borderRadius: 2, background: info.color, flexShrink: 0 }} />
-                  <span style={{ fontWeight: 800, color: info.color, letterSpacing: '0.03em' }}>{info.label}</span>
-                  {isCurrent && (
-                    <span style={{
-                      fontSize: '0.56rem', fontWeight: 700,
-                      background: `${info.color}30`, color: info.color,
-                      padding: '1px 5px', borderRadius: 3, border: `1px solid ${info.color}40`,
-                    }}>
-                      CURRENT
-                    </span>
-                  )}
-                </span>
-              </td>
-              <td style={{ padding: '9px 8px', fontFamily: 'monospace', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                {range}
-              </td>
-              <td style={{ padding: '9px 8px', color: isCurrent ? 'var(--text-primary)' : 'var(--text-muted)', lineHeight: 1.4 }}>
-                {action}
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-  );
-}
-
 function PredictionInputTable({ prediction }) {
   if (!prediction) return null;
   const m = prediction.live_metrics;
@@ -1029,7 +969,7 @@ function PredictionInputTable({ prediction }) {
     { label: 'Rainfall',          value: `${m.rainfall_mm?.toFixed(2) ?? '—'} mm/hr`, icon: '', note: 'Primary flood driver' },
     { label: 'Humidity',          value: `${m.humidity ?? '—'}%`,                      icon: '', note: 'Atmospheric moisture' },
     { label: 'Wind Signal (model estimate)', value: `Signal #${m.wind_signal ?? '—'}`, icon: '', note: 'Derived from forecast winds, not the official PAGASA signal' },
-    { label: 'Flood Probability', value: `${(prediction.probability * 100).toFixed(1)}%`, icon: '', note: 'Model output confidence' },
+    { label: 'Flood risk', value: `${(prediction.probability * 100).toFixed(1)}%`, icon: '', note: 'Model output confidence' },
     { label: 'Alert Level',       value: `Level ${prediction.alert_level}`,            icon: '', note: 'Model classification' },
   ];
   return (
@@ -1530,24 +1470,6 @@ function FloodForecast14Day() {
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-// 3D is the showpiece (rain, wind, timeline) but needs WebGL and a reasonably capable
-// device, so default to it only when that looks safe. A choice the user made wins.
-const MAP_VIEW_KEY = 'agos-map-view';
-function defaultMapView() {
-  try {
-    const saved = localStorage.getItem(MAP_VIEW_KEY);
-    if (saved === '2d' || saved === '3d') return saved;
-  } catch { /* storage unavailable */ }
-  try {
-    if (navigator.connection?.saveData) return '2d';
-    if (navigator.deviceMemory && navigator.deviceMemory < 4) return '2d';
-    if (navigator.hardwareConcurrency && navigator.hardwareConcurrency < 4) return '2d';
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return '2d';
-    const canvas = document.createElement('canvas');
-    return canvas.getContext('webgl2') || canvas.getContext('webgl') ? '3d' : '2d';
-  } catch { return '2d'; }
-}
-
 // ── Dashboard side panels ────────────────────────────────────────────────
 function PanelHeader({ title, sub, right }) {
   return (
@@ -1723,7 +1645,6 @@ export default function Dashboard() {
   const navigate    = useNavigate();
   const [forecast, setForecast]               = useState([]);
   const [dailyForecast, setDailyForecast]     = useState([]);
-  const [minutelyForecast, setMinutelyForecast] = useState([]);
   const [forecastGeneratedAt, setForecastGeneratedAt] = useState(null);
   const [forecastOutlook, setForecastOutlook] = useState(null);
   const [forecastCache, setForecastCache]     = useState(null);
@@ -1733,11 +1654,6 @@ export default function Dashboard() {
   const [lastUpdated, setLastUpdated]         = useState(new Date());
   const [recentTrend, setRecentTrend]         = useState(null);
   const [probHistory, setProbHistory]         = useState([]);
-  const [mapView, setMapView] = useState(defaultMapView); // '2d' | '3d'
-  const chooseMapView = (v) => {
-    setMapView(v);
-    try { localStorage.setItem(MAP_VIEW_KEY, v); } catch { /* ignore */ }
-  };
   const mapCardRef = useRef(null);
 
   
@@ -1752,7 +1668,6 @@ export default function Dashboard() {
       .then(data => {
         if (data.hourly) setForecast(data.hourly);
         if (data.daily) setDailyForecast(data.daily);
-        if (data.minutely) setMinutelyForecast(data.minutely);
         if (data.generated_at) setForecastGeneratedAt(data.generated_at);
         if (data.outlook) setForecastOutlook(data.outlook);
         if (data.weather_cache) setForecastCache(data.weather_cache);
@@ -1782,6 +1697,7 @@ export default function Dashboard() {
   const showStaffTab = !!user && !userIsResident;
   const tabs = [
     { key: 'forecast', label: 'Forecast' },
+    { key: 'rainfall', label: 'Rainfall' },
     { key: 'weather',  label: 'Weather' },
     ...(showStaffTab ? [{ key: 'staff', label: 'Staff' }] : []),
   ];
@@ -2068,25 +1984,19 @@ export default function Dashboard() {
             numeric: !modelLoading && prediction ? prediction.probability * 100 : null,
             decimals: 0,
             unit: !modelLoading && prediction ? '%' : undefined,
-            sub: prediction ? `Est. wind signal #${prediction.live_metrics.wind_signal}` : 'Forecast model',
+            sub: 'Model forecast',
             color: !prediction ? 'var(--text-muted)'
               : prediction.probability >= 0.75 ? '#ef4444' : prediction.probability >= 0.50 ? '#f97316' : prediction.probability >= 0.25 ? '#eab308' : '#22c55e',
-            badge: prediction ? 'Model prediction' : null,
             noData: !prediction,
             sparkline: probHistory,
           },
           {
-            label: 'Temperature',
-            value: forecast?.[0]?.temperature_c != null ? Math.round(forecast[0].temperature_c) : '—',
-            unit: forecast?.[0]?.temperature_c != null ? '°C' : undefined,
-            sub: weatherCondition,
-            color: 'var(--text-primary)',
-          },
-          {
             label: 'Wind',
-            value: forecast?.[0]?.wind_speed_kph != null ? Math.round(forecast[0].wind_speed_kph) : '—',
+            value: '—',
+            numeric: forecast?.[0]?.wind_speed_kph != null ? forecast[0].wind_speed_kph : null,
+            decimals: 0,
             unit: forecast?.[0]?.wind_speed_kph != null ? 'km/h' : undefined,
-            sub: prediction ? `Signal #${prediction.live_metrics.wind_signal}` : null,
+            sub: prediction ? (prediction.live_metrics.wind_signal > 0 ? `Wind signal #${prediction.live_metrics.wind_signal}` : 'No wind signal') : null,
             color: 'var(--text-primary)',
           },
         ]}
@@ -2108,58 +2018,26 @@ export default function Dashboard() {
               {t('dash.mapHint')}
             </div>
           </div>
-          {mapView === '2d' && (
-            <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <div style={{ width: 10, height: 10, borderRadius: '50%', background: REPORT_STATUS_COLORS.pending }} />
-                <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>{t('dash.pendingReport')}</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <div style={{ width: 10, height: 10, borderRadius: '50%', background: REPORT_STATUS_COLORS.verified }} />
-                <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>{t('dash.verifiedReport')}</span>
-              </div>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ width: 10, height: 10, borderRadius: '50%', background: REPORT_STATUS_COLORS.pending }} />
+              <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>{t('dash.pendingReport')}</span>
             </div>
-          )}
-          <div className="view-toggle-group" style={{ display: 'flex', gap: 0, background: 'var(--blue-mid)', border: '1px solid var(--blue-border)', borderRadius: 6, overflow: 'hidden' }}>
-            {['2d', '3d'].map(v => (
-              <button key={v} className="toggle-pill" onClick={() => chooseMapView(v)} style={{
-                padding: '5px 14px', fontSize: '0.7rem', fontWeight: 700,
-                letterSpacing: '0.06em', textTransform: 'uppercase', cursor: 'pointer', border: 'none',
-                background: mapView === v ? 'var(--accent)' : 'transparent',
-                color: mapView === v ? '#fff' : 'var(--text-muted)',
-                transition: 'all 0.2s',
-              }}>
-                {v === '2d' ? '2D View' : '3D View'}
-              </button>
-            ))}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ width: 10, height: 10, borderRadius: '50%', background: REPORT_STATUS_COLORS.verified }} />
+              <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>{t('dash.verifiedReport')}</span>
+            </div>
           </div>
         </div>
 
         <ExpandableMapFrame height={typeof window !== 'undefined' && window.innerWidth < 700 ? 'clamp(460px, 72vh, 620px)' : 'clamp(520px, 72vh, 780px)'}>
-        {mapView === '2d' ? (
-          <FloodMap
-            currentAlert={currentAlert}
-            rainfallMm={rainfallMm}
-            windSignal={prediction?.live_metrics?.wind_signal}
-            windDirectionDeg={prediction?.live_metrics?.wind_direction_deg}
-            condition={weatherCondition}
-          />
-        ) : (
-          <Suspense fallback={<div className="skeleton" style={{ width: '100%', height: '100%', minHeight: 360 }} role="status" aria-label="Loading 3D map" />}>
-          <FloodMap3D
-            probabilityPct={prediction ? Math.round(prediction.probability * 100) : null}
-            currentAlert={currentAlert}
-            boundary={TRIANGULO_BOUNDARY}
-            alertColors={ALERT_COLORS}
-            rainfallMm={rainfallMm}
-            windSignal={prediction?.live_metrics?.wind_signal}
-            windDirectionDeg={prediction?.live_metrics?.wind_direction_deg}
-            condition={weatherCondition}
-            minutely={minutelyForecast}
-            hourly={forecast}
-          />
-          </Suspense>
-        )}
+        <FloodMap
+          currentAlert={currentAlert}
+          rainfallMm={rainfallMm}
+          windSignal={prediction?.live_metrics?.wind_signal}
+          windDirectionDeg={prediction?.live_metrics?.wind_direction_deg}
+          condition={weatherCondition}
+        />
         </ExpandableMapFrame>
 
         {/* Cartographic legend — swatch, classification, threshold — rather
@@ -2198,13 +2076,6 @@ export default function Dashboard() {
       </div>
       </div>
 
-      {/* Charts: bars colored by level, trend line on top */}
-      <div className="dash-grid-2">
-        <FloodForecastChart />
-        <RainfallTrendCard />
-      </div>
-
-
       <div ref={tabAnchorRef} />
       <TabBar idPrefix="dash" label="Dashboard sections" tabs={tabs} active={activeTab} onChange={selectTab} />
 
@@ -2215,14 +2086,23 @@ export default function Dashboard() {
             <FloodForecast14Day />
           </div>
 
-          {/* ── Alert Classification Reference ───────────── */}
-          <CollapsibleSection
-            title="Alert Classification Reference"
-            subtitle="Thresholds and what to do"
-            defaultOpen={false}
-          >
-            <AlertLevelTable currentAlert={currentAlert} />
-          </CollapsibleSection>
+          <div style={{ marginBottom: 18 }}>
+            <FloodForecastChart />
+          </div>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: '0 0 18px' }}>
+            <Link to="/help#help-levels-title" className="fl-link">What do the alert levels mean?</Link>
+          </p>
+        </>
+      ))}
+
+      {renderPanel('rainfall', (
+        <>
+          <div style={{ marginBottom: 12 }}>
+            <RainfallTrendCard />
+          </div>
+          <p style={{ fontSize: '0.8rem', margin: '0 0 18px' }}>
+            <Link to="/rainfall" className="fl-link">See full rainfall details</Link>
+          </p>
         </>
       ))}
 

@@ -1,9 +1,9 @@
-import { useEffect, useRef } from 'react';
-import { NavLink } from 'react-router-dom';
+import { useEffect, useRef, useState } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
 import {
-  LuLayoutDashboard, LuCloudRain, LuActivity, LuBellRing, LuSettings,
-  LuClipboardList, LuClipboardCheck, LuMegaphone, LuWaves, LuUserCog, LuUsers, LuUserPlus, LuRadio,
-  LuX, LuLogOut, LuLogIn, LuChevronLeft, LuChevronRight, LuCircleHelp, LuPhoneCall,
+  LuLayoutDashboard, LuActivity, LuBellRing, LuSettings,
+  LuClipboardList, LuClipboardCheck, LuMegaphone, LuWaves, LuUserCog, LuUsers, LuRadio,
+  LuX, LuLogOut, LuChevronLeft, LuChevronRight, LuCircleHelp, LuChevronDown,
 } from 'react-icons/lu';
 import { useAuth } from '../hooks/useAuth';
 import agosLogo from '../assets/agos-logo.png';
@@ -18,22 +18,24 @@ import { isAdmin, isResident } from '../lib/roles';
 // sees a short list instead of scanning past moderation and account links
 // that don't apply to them.
 const NAV_ITEMS = [
-  { path: '/dashboard',         label: 'Dashboard',        icon: LuLayoutDashboard, group: 'community' },
-  { path: '/rainfall',          label: 'Rainfall',         icon: LuCloudRain,       group: 'community' },
-  { path: '/know-your-hazards', label: 'Know Your Risk', icon: LuWaves,        group: 'community' },
-  { path: '/alerts-log',        label: 'Alert Log',        icon: LuBellRing,        group: 'community' },
-  { path: '/emergency',         label: 'Emergency numbers', icon: LuPhoneCall,    group: 'community' },
-  { path: '/settings',          label: 'Settings',         icon: LuSettings,        group: 'community' },
-  { path: '/help',              label: 'Help',             icon: LuCircleHelp,      group: 'community' },
-  { path: '/reports',           label: 'Flood Log',        icon: LuClipboardList,   staffOnly: true, group: 'staff' },
-  { path: '/community-reports', label: 'Resident Reports', icon: LuMegaphone,       staffOnly: true, group: 'staff' },
-  { path: '/needs-assessment',  label: 'Needs Assessment', icon: LuClipboardCheck,  staffOnly: true, group: 'staff' },
-  { path: '/team-chat',         label: 'Team Coordination', icon: LuRadio,          staffOnly: true, group: 'staff' },
-  { path: '/analytics',         label: 'ML Analytics',     icon: LuActivity,        adminOnly: true, group: 'staff' },
-  { path: '/forecast-accuracy', label: 'Forecast vs Actual', icon: LuActivity,      adminOnly: true, group: 'staff' },
-  { path: '/staff',             label: 'Staff',            icon: LuUserCog,         adminOnly: true, group: 'staff' },
-  { path: '/residents',         label: 'Residents',        icon: LuUsers,           staffOnly: true, group: 'staff' },
-  { path: '/add-resident',      label: 'Add Resident',     icon: LuUserPlus,        staffOnly: true, group: 'staff' },
+  { path: '/dashboard',         label: 'Dashboard',         icon: LuLayoutDashboard, group: 'community' },
+  { path: '/know-your-hazards', label: 'Know Your Risk',    icon: LuWaves,           group: 'community' },
+  { path: '/alerts-log',        label: 'Alert Log',         icon: LuBellRing,        group: 'community' },
+  { path: '/reports',           label: 'Flood Log',         icon: LuClipboardList,   staffOnly: true, group: 'staff' },
+  { path: '/community-reports', label: 'Resident Reports',  icon: LuMegaphone,       staffOnly: true, group: 'staff' },
+  { path: '/team-chat',         label: 'Team Coordination', icon: LuRadio,           staffOnly: true, group: 'staff' },
+  { path: '/residents',         label: 'Residents',         icon: LuUsers,           staffOnly: true, group: 'staff' },
+  { path: '/model',             label: 'Model',             icon: LuActivity,        adminOnly: true, group: 'staff' },
+  // Rarely used: tucked under "More" so the staff list stays short.
+  { path: '/needs-assessment',  label: 'Needs Assessment',  icon: LuClipboardCheck,  staffOnly: true, group: 'more' },
+  { path: '/staff',             label: 'Staff accounts',    icon: LuUserCog,         adminOnly: true, group: 'more' },
+];
+
+// Settings and Help are not daily destinations, so they sit in a small row
+// at the bottom instead of the main list.
+const UTILITY_ITEMS = [
+  { path: '/settings', label: 'Settings', icon: LuSettings },
+  { path: '/help',     label: 'Help',     icon: LuCircleHelp },
 ];
 
 const GROUP_LABELS = {
@@ -136,8 +138,9 @@ export default function Sidebar({ mobileOpen, onClose, collapsed = false, onTogg
     return true;
   });
 
+  const moreItems = visible.filter((item) => item.group === 'more');
   const groups = [];
-  for (const item of visible) {
+  for (const item of visible.filter((i) => i.group !== 'more')) {
     let group = groups[groups.length - 1];
     if (!group || group.key !== item.group) {
       group = { key: item.group, items: [] };
@@ -147,6 +150,12 @@ export default function Sidebar({ mobileOpen, onClose, collapsed = false, onTogg
   }
 
   const initial = user?.name?.trim()?.[0]?.toUpperCase() ?? '?';
+
+  // "More" stays closed unless you are already on one of its pages.
+  const { pathname } = useLocation();
+  const onMorePage = moreItems.some((i) => i.path === pathname);
+  const [moreOpen, setMoreOpen] = useState(onMorePage);
+  const showMore = moreOpen || onMorePage;
 
   return (
     <>
@@ -199,10 +208,62 @@ export default function Sidebar({ mobileOpen, onClose, collapsed = false, onTogg
               </div>
             );
           })}
+
+          {moreItems.length > 0 && (
+            <div className="sidebar-group">
+              <button
+                type="button"
+                className="sidebar-link"
+                aria-expanded={showMore}
+                aria-controls="sidebar-more"
+                onClick={() => setMoreOpen((v) => !v)}
+                title={collapsed ? 'More' : undefined}
+                style={{ width: '100%', background: 'none', border: 'none', font: 'inherit', cursor: 'pointer' }}
+              >
+                <LuChevronDown aria-hidden="true" style={{ transform: showMore ? 'none' : 'rotate(-90deg)', transition: 'transform 0.15s' }} />
+                <span>More</span>
+              </button>
+              {showMore && (
+                <ul id="sidebar-more" className="sidebar-list">
+                  {moreItems.map(({ path, label: text, icon: ItemIcon }) => (
+                    <li key={path}>
+                      <NavLink
+                        to={path}
+                        onClick={onClose}
+                        title={collapsed ? text : undefined}
+                        className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}
+                      >
+                        <ItemIcon aria-hidden="true" />
+                        <span>{text}</span>
+                      </NavLink>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          <div className="sidebar-group">
+            <ul className="sidebar-list">
+              {UTILITY_ITEMS.map(({ path, label: text, icon: ItemIcon }) => (
+                <li key={path}>
+                  <NavLink
+                    to={path}
+                    onClick={onClose}
+                    title={collapsed ? text : undefined}
+                    className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}
+                  >
+                    <ItemIcon aria-hidden="true" />
+                    <span>{text}</span>
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </div>
         </nav>
 
+        {user && (
         <div className="sidebar-account">
-          {user ? (
             <>
               <div className="sidebar-user" title={collapsed ? user.name : undefined}>
                 <div className="sidebar-avatar" aria-hidden="true">{initial}</div>
@@ -220,17 +281,8 @@ export default function Sidebar({ mobileOpen, onClose, collapsed = false, onTogg
                 <LuLogOut size={17} aria-hidden="true" /> <span className="sidebar-btn-label">Sign out</span>
               </button>
             </>
-          ) : (
-            <NavLink
-              to="/login"
-              onClick={onClose}
-              title={collapsed ? 'Staff sign in' : undefined}
-              className="btn btn-primary sidebar-account-btn"
-            >
-              <LuLogIn size={17} aria-hidden="true" /> <span className="sidebar-btn-label">Staff sign in</span>
-            </NavLink>
-          )}
         </div>
+        )}
       </aside>
     </>
   );

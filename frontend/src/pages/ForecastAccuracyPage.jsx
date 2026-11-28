@@ -226,7 +226,7 @@ function ResultTable({ rows, loading, emptyText }) {
   );
 }
 
-export default function ForecastAccuracyPage() {
+export default function ForecastAccuracyPage({ embedded = false }) {
   const navigate = useNavigate();
   const goBack = () => (window.history.state?.idx > 0 ? navigate(-1) : navigate('/reports'));
   const { modelKey, activeModel, options } = useModelSelection();
@@ -322,10 +322,14 @@ export default function ForecastAccuracyPage() {
   return (
     <div style={{ maxWidth: 960, margin: '0 auto' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 6, flexWrap: 'wrap' }}>
-        <button type="button" className="btn btn-ghost" onClick={goBack}>
-          <LuArrowLeft size={16} aria-hidden="true" /> Back
-        </button>
-        <h1 style={{ fontSize: '1.3rem', margin: 0 }}>Forecast vs Actual</h1>
+        {!embedded && (
+          <>
+            <button type="button" className="btn btn-ghost" onClick={goBack}>
+              <LuArrowLeft size={16} aria-hidden="true" /> Back
+            </button>
+            <h1 style={{ fontSize: '1.3rem', margin: 0 }}>Forecast vs Actual</h1>
+          </>
+        )}
         <div style={{ display: 'flex', gap: 8, marginLeft: 'auto' }}>
           <button type="button" className="confirm-btn" onClick={() => exportCSV(testRows, modelKey)}>
             Export CSV

@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { useAuth } from '../hooks/useAuth';
 import { LuMapPin, LuChevronRight } from 'react-icons/lu';
 import pkg from '../../package.json';
 import agosLogo from '../assets/agos-logo.png';
@@ -72,6 +73,7 @@ const STYLES = `
 `;
 
 export default function Footer() {
+  const { user } = useAuth();
   return (
     <footer className="site-footer">
       <style>{STYLES}</style>
@@ -119,10 +121,12 @@ export default function Footer() {
           <div>
             <h2 className="site-footer-heading">Links</h2>
             <ul className="site-footer-list">
+              <li><Link className="site-footer-link" to="/emergency">Emergency numbers <LuChevronRight aria-hidden="true" /></Link></li>
               <li><Link className="site-footer-link" to="/know-your-hazards">Know your risk <LuChevronRight aria-hidden="true" /></Link></li>
               <li><Link className="site-footer-link" to="/rainfall">Rainfall <LuChevronRight aria-hidden="true" /></Link></li>
               <li><Link className="site-footer-link" to="/help">Help center <LuChevronRight aria-hidden="true" /></Link></li>
               <li><Link className="site-footer-link" to="/privacy">Privacy notice <LuChevronRight aria-hidden="true" /></Link></li>
+              {!user && <li><Link className="site-footer-link" to="/login">Staff sign in <LuChevronRight aria-hidden="true" /></Link></li>}
             </ul>
           </div>
         </div>
