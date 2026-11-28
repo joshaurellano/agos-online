@@ -22,11 +22,11 @@ import { isAdmin, isResident } from '../lib/roles';
 const NAV_ITEMS = [
   { path: '/dashboard',         label: 'Dashboard',         icon: LuLayoutDashboard, group: 'community' },
   { path: '/rainfall',         label: 'Rainfall',          icon: LuCloudRain,       group: 'community' },
-  { path: '/know-your-hazards', label: 'Know Your Risk',    icon: LuWaves,           group: 'community' },
+  // { path: '/know-your-hazards', label: 'Know Your Risk',    icon: LuWaves,           group: 'community' },
   { path: '/alerts-log',        label: 'Alert Log',         icon: LuBellRing,        group: 'community' },
   { path: '/reports',           label: 'Flood Log',         icon: LuClipboardList,   staffOnly: true, group: 'staff' },
   { path: '/community-reports', label: 'Resident Reports',  icon: LuMegaphone,       staffOnly: true, group: 'staff' },
-  { path: '/team-chat',         label: 'Team Coordination', icon: LuRadio,           staffOnly: true, group: 'staff' },
+  // { path: '/team-chat',         label: 'Team Coordination', icon: LuRadio,           staffOnly: true, group: 'staff' },
   { path: '/residents',         label: 'Residents',         icon: LuUsers,           staffOnly: true, group: 'staff' },
   { path: '/model',             label: 'Model',             icon: LuActivity,        adminOnly: true, group: 'staff' },
   // Rarely used: tucked under "More" so the staff list stays short.
