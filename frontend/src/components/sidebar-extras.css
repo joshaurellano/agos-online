@@ -1,0 +1,59 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   Sidebar extras: emergency card pinned to the bottom for non-staff.
+   The sidebar is navy in both themes, so these use white-alpha surfaces and
+   explicit light text rather than theme tokens. Collapsed-rail rules only
+   apply above the tablet breakpoint, matching the existing collapse styles.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── Emergency card ─────────────────────────────────────────────────────── */
+
+.sb-help {
+  margin: 8px 12px 14px;
+  padding: 12px;
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  border-radius: 8px;
+  background: rgba(185, 28, 28, 0.2);
+}
+.sb-help-kicker { font-size: 0.8rem; font-weight: 700; color: #fecaca; margin-bottom: 10px; }
+.sb-help-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: #fff;
+  color: #991b1b;
+  white-space: nowrap;
+  font-size: 0.88rem;
+  font-weight: 800;
+  text-decoration: none;
+  transition: background 0.2s ease, transform 0.15s ease;
+}
+.sb-help-btn:hover { background: #fee2e2; }
+.sb-help-btn:active { transform: scale(0.98); }
+.sb-help-note { margin: 10px 0 0; font-size: 0.8rem; line-height: 1.4; color: #e7d3d3; }
+
+.sb-help-btn:focus-visible { outline: 3px solid #fcd116; outline-offset: 2px; }
+
+/* Signed-in residents also have the account block below, so keep this tight. */
+.sb-help--compact { margin-bottom: 10px; padding: 8px; }
+.sb-help--compact .sb-help-kicker,
+.sb-help--compact .sb-help-note { display: none; }
+
+/* ── Collapsed icon rail (desktop only) ─────────────────────────────────── */
+
+@media (min-width: 1025px) {
+  .sidebar-collapsed .sb-help-kicker,
+  .sidebar-collapsed .sb-help-note,
+  .sidebar-collapsed .sb-help-btn span {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap;
+  }
+  .sidebar-collapsed .sb-help { margin: 8px 10px 12px; padding: 8px; }
+  .sidebar-collapsed .sb-help-btn { padding: 0; }
+}
+
+/* Short screens: drop the explainer line so nothing needs to scroll */
+@media (max-height: 700px) { .sb-help-note { display: none; } }

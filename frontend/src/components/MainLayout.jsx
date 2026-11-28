@@ -109,6 +109,8 @@ export default function MainLayout() {
         onClose={() => setSidebarOpen(false)}
         collapsed={collapsed}
         onToggleCollapse={toggleCollapsed}
+        alertLevel={alertLevel}
+        riskPct={prediction ? prediction.probability * 100 : null}
       />
       <div className="main-content">
         <GovBanner />
