@@ -87,7 +87,7 @@ function exportCSV(rows, modelKey) {
 }
 
 // PDF is built on click, so the PDF libraries stay out of the main bundle.
-async function exportPDF({ modelLabel, testStats, modelScores, liveStats, rows }) {
+async function exportPDF({ modelLabel, testStats, liveStats, rows }) {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([
     import('jspdf'),
     import('jspdf-autotable'),
@@ -121,13 +121,6 @@ async function exportPDF({ modelLabel, testStats, modelScores, liveStats, rows }
     head: [[`Tested on past data (${TEST_PERIOD})`, '']],
     body: statBody(testStats),
     columnStyles: { 0: { cellWidth: 200, fontStyle: 'bold' } },
-  });
-
-  autoTable(doc, {
-    ...common,
-    startY: doc.lastAutoTable.finalY + 14,
-    head: [['Model', 'Floods caught', 'False alarms']],
-    body: modelScores.map(m => [m.label, `${caughtText(m.score)} (${m.score.floods ? pct(m.score.caught / m.score.floods) : '—'})`, String(m.score.falseAlarms)]),
   });
 
   if (liveStats) {
@@ -229,7 +222,7 @@ function ResultTable({ rows, loading, emptyText }) {
 export default function ForecastAccuracyPage({ embedded = false }) {
   const navigate = useNavigate();
   const goBack = () => (window.history.state?.idx > 0 ? navigate(-1) : navigate('/reports'));
-  const { modelKey, activeModel, options } = useModelSelection();
+  const { modelKey, activeModel } = useModelSelection();
 
   const [forecasts, setForecasts] = useState([]);
   const [actuals, setActuals] = useState([]);
@@ -241,10 +234,6 @@ export default function ForecastAccuracyPage({ embedded = false }) {
   // ── Tested on past data (no network) ───────────────────────────────────
   const testRows = useMemo(() => testRowsFor(modelKey), [modelKey]);
   const testScore = useMemo(() => scoreOf(testRows), [testRows]);
-  const modelScores = useMemo(
-    () => options.map(o => ({ key: o.key, label: o.label, score: scoreOf(testRowsFor(o.key)) })),
-    [options],
-  );
   // Only the days worth reading: floods and false alarms, newest first
   const eventRows = useMemo(() => testRows.filter(r => r.result !== 'ok').reverse(), [testRows]);
   const allRows = useMemo(() => [...testRows].reverse(), [testRows]);
@@ -337,14 +326,14 @@ export default function ForecastAccuracyPage({ embedded = false }) {
           <button
             type="button"
             className="confirm-btn"
-            onClick={() => exportPDF({ modelLabel: activeModel.label, testStats, modelScores, liveStats, rows: eventRows })}
+            onClick={() => exportPDF({ modelLabel: activeModel.label, testStats, liveStats, rows: eventRows })}
           >
             Export PDF
           </button>
         </div>
       </div>
       <p style={{ margin: '0 0 14px', ...muted }}>
-        {activeModel.label} model. Forecast made {LEAD} day before. Flood predicted at {Math.round(CUTOFF * 100)}% or higher.
+        Forecast made {LEAD} day before. Flood predicted at {Math.round(CUTOFF * 100)}% or higher.
       </p>
 
       {error && <ErrorBanner>{error}</ErrorBanner>}
@@ -389,28 +378,9 @@ export default function ForecastAccuracyPage({ embedded = false }) {
       )}
 
       {tab === 'past' && (
-      <Section first title="Tested on past data" note={`${TEST_PERIOD}. The models were replayed on days they never trained on. These are not live forecasts.`}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14, margin: '0 0 14px', alignItems: 'start' }}>
-        <StatCard stats={testStats} />
-
-        <div className="card" style={{ padding: 0, overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.85rem', color: 'var(--text-primary)' }}>
-            <thead>
-              <tr style={{ color: 'var(--text-secondary)', textAlign: 'left' }}>
-                <th style={cell}>Model</th><th style={cell}>Floods caught</th><th style={cell}>False alarms</th>
-              </tr>
-            </thead>
-            <tbody>
-              {modelScores.map(m => (
-                <tr key={m.key} style={{ fontWeight: m.key === modelKey ? 700 : 400 }}>
-                  <td style={cell}>{m.label}</td>
-                  <td style={cell}>{caughtText(m.score)} ({m.score.floods ? pct(m.score.caught / m.score.floods) : '—'})</td>
-                  <td style={cell}>{m.score.falseAlarms}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      <Section first title="Tested on past data" note={`${TEST_PERIOD}. Forecasts checked against past flood records. Not live results.`}>
+        <div style={{ margin: '0 0 14px' }}>
+          <StatCard stats={testStats} />
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', margin: '0 0 8px' }}>

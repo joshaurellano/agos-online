@@ -21,7 +21,7 @@ const PAGE_TITLES = {
   '/reports':         'Daily Flood Log',
   '/community-reports': 'Resident Reports',
   '/needs-assessment': 'Needs Assessment',
-  '/model':           'Model',
+  '/model':           'Forecast accuracy',
   '/alerts-log':      'Alert Log',
   '/settings':        'Settings',
   '/help':            'Help',

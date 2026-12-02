@@ -81,7 +81,8 @@ function exportCSV(entries) {
 // ─── Model forecast (from forecast_log) ───────────────────────────────────────
 // A flood counts as "predicted" when the model is at or above this level.
 const FORECAST_CUTOFF = 0.5;
-const LEAD_LABELS = [[0, 'Same day'], [1, '1 day before'], [2, '2 days before'], [3, '3 days before']];
+// Only the 1-day-before forecast is scored on the Forecast vs Actual page, so it is the only one shown.
+const LEAD_LABELS = [[1, '1 day before']];
 const RESULT_COLOR = { Hit: 'var(--green)', Missed: 'var(--red)', 'False alarm': '#f59e0b', Correct: 'var(--text-secondary)' };
 const fcResult = (p, flooded) => {
   const predicted = p >= FORECAST_CUTOFF;
@@ -605,7 +606,7 @@ export default function FloodLogPage() {
       .from('forecast_log')
       .select('target_date, lead_days, probability')
       .eq('model_key', 'gru')
-      .lte('lead_days', 3)
+      .eq('lead_days', 1)
       .gte('target_date', from)
       .lte('target_date', to)
       .limit(500)
