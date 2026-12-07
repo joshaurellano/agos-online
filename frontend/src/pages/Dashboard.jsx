@@ -1,6 +1,6 @@
-import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { SectionLabel, ErrorBanner, ExpandableMapFrame, MapRecenterButton, TabBar } from '../components/ui';
 import Swal from 'sweetalert2';
 import { MapContainer, TileLayer, Polygon as LeafletPolygon, Polyline as LeafletPolyline, Tooltip as LeafletTooltip, Marker as LeafletMarker, Popup as LeafletPopup } from 'react-leaflet';
@@ -20,12 +20,10 @@ import {
   ReferenceLine, ResponsiveContainer, Area, AreaChart,
 } from 'recharts';
 import TrendChart from '../components/TrendChart';
-import { RESIDENT_ACTIONS, STAFF_ACTIONS } from '../data/levelActions';
 import ProbabilityLineChart from '../components/ProbabilityLineChart';
 import trianguloRoads from '../data/trianguloRoads.json';
 import { ALERT_LEVELS } from '../data/mockData';
 import { haversineDistanceKm, formatDistanceKm } from '../lib/geo';
-import { LuRoute, LuHistory, LuClock, LuTrendingUp, LuTrendingDown, LuMinus, LuSiren, LuShieldCheck, LuEye, LuTriangleAlert } from 'react-icons/lu';
 import { useAuth } from '../hooks/useAuth';
 import { useLanguage } from '../hooks/useLanguage';
 import { useDataSource } from '../hooks/useDataSource';
@@ -38,21 +36,17 @@ import { logger } from '../lib/logger';
 import { friendlyError } from '../lib/errors';
 
 // Lazy: pulls in MapLibre and the building footprints only when the 3D map is shown.
-const FloodMap3D = lazy(() => import('../components/FloodMap3D'));
 import RainOverlay from '../components/RainOverlay';
 import WindDirectionArrow, { degToCardinal } from '../components/WindDirectionArrow';
 import WeatherForecast from '../components/WeatherForecast';
 import AlertDeliveryStatus from '../components/AlertDeliveryStatus';
+import AdvisoryBulletin from '../components/AdvisoryBulletin';
 import PagasaBulletinBanner from '../components/PagasaBulletinBanner';
 import StaleDataBanner from '../components/StaleDataBanner';
 import NextHoursStrip from '../components/NextHoursStrip';
 import ProbabilityStat from '../components/ProbabilityStat';
 import PageLoader from '../components/PageLoader';
-import KitNudge from '../components/KitNudge';
 import { rainfallAxis, fitRainfallAxis } from '../lib/rainAxis';
-
-// Shape + icon for each level, so the alert never relies on color alone.
-const LEVEL_ICONS = { NORMAL: LuShieldCheck, ADVISORY: LuEye, WARNING: LuTriangleAlert, CRITICAL: LuSiren };
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -224,108 +218,12 @@ function CollapsibleSection({ title, subtitle, defaultOpen = true, children, cla
   );
 }
 
-// Slim official-bulletin masthead — jurisdiction breadcrumb, coordinates,
-// active model engine and sync status. Modeled after the station header
-// strip on gauge pages like NOAA's National Water Prediction Service and
-// Google Flood Hub, where the "where/when/what engine" context sits above
-// the fold, separate from the alert itself.
-// Compact context bar. Public flood-warning services (UK Environment Agency,
-// PAGASA) lead with "am I at risk, what do I do?" rather than branding, so
-// the identity strip is kept to one slim row and the status card below is
-// the hero of the page.
-function FreshnessLabel({ date }) {
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const id = setInterval(() => tick(n => n + 1), 30000);
-    return () => clearInterval(id);
-  }, []);
-  if (!date) {
-    return <span className="freshness stale"><LuClock size={13} aria-hidden="true" /> No live data yet</span>;
-  }
-  const mins = Math.max(0, Math.round((Date.now() - date.getTime()) / 60000));
-  const text = mins < 1 ? 'Updated just now' : mins === 1 ? 'Updated 1 min ago' : mins < 60 ? `Updated ${mins} min ago` : `Updated ${date.toLocaleTimeString('en-PH', { hour: '2-digit', minute: '2-digit' })}`;
-  return (
-    <span className="freshness" title={date.toLocaleString('en-PH')}>
-      <LuClock size={13} aria-hidden="true" /> {text}
-    </span>
-  );
-}
-
 function StationHeader({ area, activeModel, lastUpdated }) {
   return (
     <div className="station-bar">
       <div>
         <div className="hero-eyebrow">Barangay Flood Forecasting and Early Warning System</div>
         <h1 className="hero-title">Triangulo Flood Watch</h1>
-      </div>
-    </div>
-  );
-}
-
-// Converts a #rrggbb (or #rgb) hex color to an rgba() string at the given
-// alpha — used to build the two glow-intensity stops for the pulsing
-// advisory card without relying on CSS color-mix()/var() concatenation.
-function hexToRgba(hex, alpha) {
-  const h = hex.replace('#', '');
-  const full = h.length === 3 ? h.split('').map(c => c + c).join('') : h;
-  const num = parseInt(full, 16);
-  const r = (num >> 16) & 255, g = (num >> 8) & 255, b = num & 255;
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
-
-// Circular progress dial for the headline risk number — draws the eye the
-// way a real gauge does, rather than a number sitting flat in a colored
-// pill. Draws from empty on mount/color-change, then eases in.
-function RadialGauge({ value, color, size = 104, strokeWidth = 9 }) {
-  const clamped = Math.max(0, Math.min(100, value ?? 0));
-  const radius = (size - strokeWidth) / 2 - 2;
-  const c = size / 2;
-  const circumference = 2 * Math.PI * radius;
-  const SWEEP = 270;                       // open at the bottom, like an instrument dial
-  const arcLen = (SWEEP / 360) * circumference;
-  const [filled, setFilled] = useState(0);
-
-  useEffect(() => {
-    const id = requestAnimationFrame(() => setFilled((clamped / 100) * arcLen));
-    return () => cancelAnimationFrame(id);
-  }, [clamped, arcLen]);
-
-  // Small gaps at the 25 / 50 / 75 thresholds, matching the alert levels.
-  const ticks = [25, 50, 75].map((p) => {
-    const rad = ((135 + (SWEEP * p) / 100) * Math.PI) / 180;
-    const r1 = radius - strokeWidth / 2 - 1;
-    const r2 = radius + strokeWidth / 2 + 1;
-    return { x1: c + r1 * Math.cos(rad), y1: c + r1 * Math.sin(rad), x2: c + r2 * Math.cos(rad), y2: c + r2 * Math.sin(rad) };
-  });
-
-  return (
-    <div style={{ position: 'relative', width: size, height: size, flexShrink: 0 }}>
-      <svg width={size} height={size} role="img" aria-label={`Flood risk ${Math.round(clamped)} percent`}>
-        <circle
-          cx={c} cy={c} r={radius} fill="none"
-          stroke="var(--blue-border)" strokeOpacity={0.7} strokeWidth={strokeWidth}
-          strokeDasharray={`${arcLen} ${circumference}`} transform={`rotate(135 ${c} ${c})`}
-        />
-        <circle
-          cx={c} cy={c} r={radius} fill="none"
-          stroke={color} strokeWidth={strokeWidth}
-          strokeDasharray={`${filled} ${circumference}`} transform={`rotate(135 ${c} ${c})`}
-          style={{ transition: 'stroke-dasharray 1s cubic-bezier(0.22,1,0.36,1), stroke 0.5s ease' }}
-        />
-        {ticks.map((t, i) => (
-          <line key={i} x1={t.x1} y1={t.y1} x2={t.x2} y2={t.y2} stroke="var(--blue-card)" strokeWidth={2.5} />
-        ))}
-      </svg>
-      <div style={{
-        position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
-        alignItems: 'center', justifyContent: 'center', paddingBottom: 6,
-      }}>
-        <span style={{ fontFamily: 'var(--font-display)', fontWeight: 800, fontSize: size >= 120 ? '2.1rem' : '1.5rem', color: 'var(--text-primary)', lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>
-          <AnimatedNumber value={clamped} decimals={0} /><span style={{ fontSize: '0.5em', fontWeight: 700, color: 'var(--text-muted)', marginLeft: 1 }}>%</span>
-        </span>
-        <span style={{ fontSize: '0.74rem', fontWeight: 600, color: 'var(--text-secondary)', marginTop: 5 }}>
-          Flood risk
-        </span>
       </div>
     </div>
   );
@@ -348,162 +246,6 @@ function Sparkline({ data, color, width = 72, height = 22 }) {
     <svg width={width} height={height} style={{ display: 'block', overflow: 'visible' }}>
       <polyline points={points} fill="none" stroke={color} strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" opacity={0.9} />
     </svg>
-  );
-}
-
-// Official advisory bulletin — replaces the old glow-card alert header.
-// Formatted like a PAGASA/PDRRMO bulletin: classification, issuing basis,
-// validity window, and enumerated recommended actions. Now split into two
-// separate cards on the same row: a large Advisory Panel (classification +
-// enlarged risk gauge) and a narrower Dispatch card holding the recommended
-// action and the emergency dispatch control, so the advisory reads like the
-// headline element while dispatch stays a clearly distinct, adjacent action.
-const LEVEL_ORDER = ['NORMAL', 'ADVISORY', 'WARNING', 'CRITICAL'];
-
-// Four-step scale: shows where today's level sits relative to the others, so
-// "Advisory" is understood as step 2 of 4 rather than a bare word. Each step
-// pairs colour with a text label and position, never colour alone.
-function LevelScale({ current }) {
-  const { t } = useLanguage();
-  const idx = LEVEL_ORDER.indexOf(current);
-  return (
-    <ol className="level-scale" aria-label="Alert level scale">
-      {LEVEL_ORDER.map((lvl, i) => (
-        <li
-          key={lvl}
-          className={`level-scale-step${i === idx ? ' current' : ''}${i < idx ? ' passed' : ''}`}
-          style={{ '--seg': ALERT_LEVELS[lvl].color }}
-          aria-current={i === idx ? 'step' : undefined}
-        >
-          <span className="level-scale-bar" aria-hidden="true" />
-          <span className="level-scale-name">{t(`alertLevel.${lvl}.name`)}</span>
-        </li>
-      ))}
-    </ol>
-  );
-}
-
-function AdvisoryBulletin({ alertInfo, alertColor, currentAlert, recentTrend, probabilityPct, onSendAlert, canSendAlert, lastUpdated }) {
-  const { t, lang } = useLanguage();
-  const residentSteps = (RESIDENT_ACTIONS[lang] ?? RESIDENT_ACTIONS.en)[currentAlert] ?? [];
-  const navigate = useNavigate();
-  const TREND_COPY = {
-    rising:  { Icon: LuTrendingUp,   label: t('dash.trend.rising'),  color: '#f97316' },
-    falling: { Icon: LuTrendingDown, label: t('dash.trend.falling'), color: '#22c55e' },
-    stable:  { Icon: LuMinus,        label: t('dash.trend.stable'),  color: 'var(--text-secondary)' },
-  };
-  const trend = recentTrend ? TREND_COPY[recentTrend] : null;
-  const isSevere = currentAlert === 'WARNING' || currentAlert === 'CRITICAL';
-  const LevelIcon = LEVEL_ICONS[currentAlert];
-
-  return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, marginBottom: 16, alignItems: 'stretch' }}>
-
-      {/* ── Advisory Panel (bigger: takes ~2/3 of the row) ─────────── */}
-      <div
-        className={`card${isSevere ? ' alert-glow-pulse' : ''}`}
-        style={{
-          flex: '2 1 420px', minWidth: 320, padding: 0, overflow: 'hidden',
-          boxShadow: isSevere ? `var(--shadow), 0 0 24px ${hexToRgba(alertColor, 0.22)}` : 'var(--shadow)',
-          transition: 'box-shadow 0.6s ease',
-          '--glow-a': hexToRgba(alertColor, 0.16),
-          '--glow-b': hexToRgba(alertColor, 0.5),
-        }}
-      >
-        <div className="title-band-bar" style={{
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8,
-          padding: '11px 20px', background: 'var(--title-band)', borderBottom: '1px solid var(--blue-border)',
-        }}>
-          <span style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.74rem', fontWeight: 800, letterSpacing: '0.1em', color: 'var(--accent)', textTransform: 'uppercase' }}>
-            Flood Advisory Bulletin
-          </span>
-          <FreshnessLabel date={lastUpdated} />
-        </div>
-
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'center', padding: '18px 22px' }}>
-          {typeof probabilityPct === 'number' && (
-            <div style={{ position: 'relative', flexShrink: 0 }}>
-              <RadialGauge value={probabilityPct} color={alertColor} size={160} strokeWidth={10} />
-            </div>
-          )}
-
-          <div style={{ flex: '1 1 260px', minWidth: 220 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12, flexWrap: 'wrap' }}>
-              <span key={currentAlert} className="level-pill" style={{
-                display: 'inline-flex', alignItems: 'center', gap: 6,
-                fontFamily: 'var(--font-display)', fontWeight: 800, fontSize: '1.2rem',
-                color: '#fff', background: alertColor,
-                padding: '7px 18px', borderRadius: 10, letterSpacing: '0.06em',
-                boxShadow: '0 1px 3px rgba(0, 0, 0, 0.25)',
-              }}>
-                {LevelIcon && <LevelIcon size={22} strokeWidth={2.5} aria-hidden="true" />}
-                {t(`alertLevel.${currentAlert}.name`).toUpperCase()}
-              </span>
-              <span className="stance" style={{ '--c': alertColor }}>{t(`alertLevel.${currentAlert}.stance`)}</span>
-              {trend && (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: '0.9rem', fontWeight: 700, color: trend.color }}>
-                  <trend.Icon size={17} strokeWidth={2.5} aria-hidden="true" /> {trend.label}
-                </span>
-              )}
-            </div>
-            <div style={{ fontSize: '1.05rem', color: 'var(--text-primary)', lineHeight: 1.55 }}>
-              {t(`alertLevel.${currentAlert}.desc`)}
-            </div>
-            <LevelScale current={currentAlert} />
-            <div className="advisory-cta">
-              <button type="button" className={`btn ${isSevere ? 'btn-danger' : 'btn-primary'}`} onClick={() => navigate('/know-your-hazards?locate=1')}>
-                <LuRoute size={18} aria-hidden="true" /> {t('findEvacuationRoute')}
-              </button>
-              <button type="button" className="btn btn-ghost" onClick={() => navigate('/alerts-log')}>
-                <LuHistory size={16} aria-hidden="true" /> {t('viewAlertHistory')}
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* ── Dispatch Alert (narrower: recommended action + dispatch button) ─ */}
-      <div className="card" style={{ flex: '1 1 240px', minWidth: 220, padding: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-        <div className="title-band-bar" style={{
-          padding: '11px 20px', background: 'var(--title-band)', borderBottom: '1px solid var(--blue-border)',
-        }}>
-          <span style={{ fontSize: '0.74rem', fontWeight: 800, letterSpacing: '0.1em', color: 'var(--accent)', textTransform: 'uppercase' }}>
-            {canSendAlert ? 'Dispatch Alert' : t('whatToDoNow')}
-          </span>
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, padding: '18px 20px', flex: 1 }}>
-          <div className="action-callout" style={{ '--lvl': alertColor }}>
-            <div className="todo-label">{canSendAlert ? 'For residents' : t('whatToDoNow')}</div>
-            <ul className="todo-list">
-              {residentSteps.map((step) => <li key={step}>{step}</li>)}
-            </ul>
-          </div>
-
-          <KitNudge alertKey={currentAlert} />
-
-          {canSendAlert && (
-            <div className="action-callout" style={{ '--lvl': alertColor }}>
-              <div className="todo-label">For the barangay</div>
-              <ul className="todo-list">
-                {(STAFF_ACTIONS[currentAlert] ?? []).map((step) => <li key={step}>{step}</li>)}
-              </ul>
-            </div>
-          )}
-
-          {canSendAlert && (
-            <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <p style={{ margin: 0, fontSize: '0.82rem', lineHeight: 1.5, color: 'var(--text-secondary)' }}>
-                Sends an SMS and push alert to registered residents.
-              </p>
-              <button className="btn btn-danger" onClick={onSendAlert} style={{ width: '100%', justifyContent: 'center', display: 'flex', alignItems: 'center', gap: 8 }}>
-                <LuSiren size={18} aria-hidden="true" /> Dispatch Alert
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -629,7 +371,7 @@ function CommunityTrustStrip() {
 // panel than a consumer app widget.
 function ConditionsStrip({ items }) {
   return (
-    <div className="kpi-grid" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
+    <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))' }}>
       {items.map((it) => (
         <div key={it.label} className="kpi-card">
           <div className="kpi-card-label">{it.label}</div>
@@ -640,7 +382,8 @@ function ConditionsStrip({ items }) {
               </span>
               {it.unit && <span className="kpi-card-unit">{it.unit}</span>}
             </div>
-            {it.sparkline && it.sparkline.length >= 2 && (
+            {/* A flat line says nothing, so only draw the trend when it moves */}
+            {it.sparkline && it.sparkline.length >= 2 && Math.max(...it.sparkline) > Math.min(...it.sparkline) && (
               <Sparkline data={it.sparkline} color={it.color || 'var(--accent)'} width={96} height={34} />
             )}
           </div>
@@ -962,66 +705,6 @@ function FloodMap({ currentAlert, rainfallMm, condition, windSignal, windDirecti
 }
 
 
-function AlertLevelTable({ currentAlert }) {
-  const levels = [
-    { key: 'NORMAL',   range: '< 25%',     action: 'Keep drains clear. Carry on as usual.' },
-    { key: 'ADVISORY', range: '25 – 49%', action: 'Keep drains clear. Charge your phone. Check updates.' },
-    { key: 'WARNING',  range: '50 – 74%', action: 'Move valuables and vehicles higher. Avoid low roads.' },
-    { key: 'CRITICAL', range: '≥ 75%',     action: 'Pack your go-bag. Avoid floodwater. Follow barangay announcements.' },
-  ];
-  return (
-    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.74rem' }}>
-      <thead>
-        <tr style={{ borderBottom: '1px solid var(--blue-border)' }}>
-          {['Level', 'Chance', 'What to do'].map((h, i) => (
-            <th key={h} style={{
-              textAlign: 'left', padding: '0 8px 8px', fontSize: '0.6rem',
-              fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase',
-              color: 'var(--text-muted)', width: i === 1 ? 90 : undefined,
-            }}>
-              {h}
-            </th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {levels.map(({ key, range, action }) => {
-          const info = ALERT_LEVELS[key];
-          const isCurrent = currentAlert === key;
-          return (
-            <tr key={key} style={{
-              background: isCurrent ? `${info.color}12` : 'transparent',
-              borderBottom: '1px solid var(--blue-border)',
-            }}>
-              <td style={{ padding: '9px 8px', whiteSpace: 'nowrap' }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <span style={{ width: 9, height: 9, borderRadius: 2, background: info.color, flexShrink: 0 }} />
-                  <span style={{ fontWeight: 800, color: info.color, letterSpacing: '0.03em' }}>{info.label}</span>
-                  {isCurrent && (
-                    <span style={{
-                      fontSize: '0.56rem', fontWeight: 700,
-                      background: `${info.color}30`, color: info.color,
-                      padding: '1px 5px', borderRadius: 3, border: `1px solid ${info.color}40`,
-                    }}>
-                      CURRENT
-                    </span>
-                  )}
-                </span>
-              </td>
-              <td style={{ padding: '9px 8px', fontFamily: 'monospace', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                {range}
-              </td>
-              <td style={{ padding: '9px 8px', color: isCurrent ? 'var(--text-primary)' : 'var(--text-muted)', lineHeight: 1.4 }}>
-                {action}
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-  );
-}
-
 function PredictionInputTable({ prediction }) {
   if (!prediction) return null;
   const m = prediction.live_metrics;
@@ -1029,7 +712,7 @@ function PredictionInputTable({ prediction }) {
     { label: 'Rainfall',          value: `${m.rainfall_mm?.toFixed(2) ?? '—'} mm/hr`, icon: '', note: 'Primary flood driver' },
     { label: 'Humidity',          value: `${m.humidity ?? '—'}%`,                      icon: '', note: 'Atmospheric moisture' },
     { label: 'Wind Signal (model estimate)', value: `Signal #${m.wind_signal ?? '—'}`, icon: '', note: 'Derived from forecast winds, not the official PAGASA signal' },
-    { label: 'Flood Probability', value: `${(prediction.probability * 100).toFixed(1)}%`, icon: '', note: 'Model output confidence' },
+    { label: 'Flood risk', value: `${(prediction.probability * 100).toFixed(1)}%`, icon: '', note: 'Model output confidence' },
     { label: 'Alert Level',       value: `Level ${prediction.alert_level}`,            icon: '', note: 'Model classification' },
   ];
   return (
@@ -1530,24 +1213,6 @@ function FloodForecast14Day() {
 
 // ─── Main Component ───────────────────────────────────────────────────────────
 
-// 3D is the showpiece (rain, wind, timeline) but needs WebGL and a reasonably capable
-// device, so default to it only when that looks safe. A choice the user made wins.
-const MAP_VIEW_KEY = 'agos-map-view';
-function defaultMapView() {
-  try {
-    const saved = localStorage.getItem(MAP_VIEW_KEY);
-    if (saved === '2d' || saved === '3d') return saved;
-  } catch { /* storage unavailable */ }
-  try {
-    if (navigator.connection?.saveData) return '2d';
-    if (navigator.deviceMemory && navigator.deviceMemory < 4) return '2d';
-    if (navigator.hardwareConcurrency && navigator.hardwareConcurrency < 4) return '2d';
-    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return '2d';
-    const canvas = document.createElement('canvas');
-    return canvas.getContext('webgl2') || canvas.getContext('webgl') ? '3d' : '2d';
-  } catch { return '2d'; }
-}
-
 // ── Dashboard side panels ────────────────────────────────────────────────
 function PanelHeader({ title, sub, right }) {
   return (
@@ -1723,7 +1388,6 @@ export default function Dashboard() {
   const navigate    = useNavigate();
   const [forecast, setForecast]               = useState([]);
   const [dailyForecast, setDailyForecast]     = useState([]);
-  const [minutelyForecast, setMinutelyForecast] = useState([]);
   const [forecastGeneratedAt, setForecastGeneratedAt] = useState(null);
   const [forecastOutlook, setForecastOutlook] = useState(null);
   const [forecastCache, setForecastCache]     = useState(null);
@@ -1733,11 +1397,6 @@ export default function Dashboard() {
   const [lastUpdated, setLastUpdated]         = useState(new Date());
   const [recentTrend, setRecentTrend]         = useState(null);
   const [probHistory, setProbHistory]         = useState([]);
-  const [mapView, setMapView] = useState(defaultMapView); // '2d' | '3d'
-  const chooseMapView = (v) => {
-    setMapView(v);
-    try { localStorage.setItem(MAP_VIEW_KEY, v); } catch { /* ignore */ }
-  };
   const mapCardRef = useRef(null);
 
   
@@ -1752,7 +1411,6 @@ export default function Dashboard() {
       .then(data => {
         if (data.hourly) setForecast(data.hourly);
         if (data.daily) setDailyForecast(data.daily);
-        if (data.minutely) setMinutelyForecast(data.minutely);
         if (data.generated_at) setForecastGeneratedAt(data.generated_at);
         if (data.outlook) setForecastOutlook(data.outlook);
         if (data.weather_cache) setForecastCache(data.weather_cache);
@@ -1782,6 +1440,7 @@ export default function Dashboard() {
   const showStaffTab = !!user && !userIsResident;
   const tabs = [
     { key: 'forecast', label: 'Forecast' },
+    { key: 'rainfall', label: 'Rainfall' },
     { key: 'weather',  label: 'Weather' },
     ...(showStaffTab ? [{ key: 'staff', label: 'Staff' }] : []),
   ];
@@ -1878,8 +1537,6 @@ export default function Dashboard() {
   const currentAlert = typeof prediction?.alert_level === 'number'
     ? alertLevelToKey(prediction.alert_level)
     : (prediction?.alert_level ?? prediction?.alert_key ?? 'NORMAL');
-  const alertInfo  = ALERT_LEVELS[currentAlert] ?? ALERT_LEVELS['NORMAL'];
-  const alertColor = ALERT_COLORS[currentAlert];
 
   const probabilityPct = prediction ? `${(prediction.probability * 100).toFixed(0)}%` : '—';
   const rainfallMm     = prediction?.live_metrics?.rainfall_mm ?? 0;
@@ -2022,10 +1679,9 @@ export default function Dashboard() {
             `!userIsResident` would be true for a logged-out visitor too, now
             that this page is public. Dispatch must stay gated on `user`. */}
         <AdvisoryBulletin
-          alertInfo={alertInfo}
-          alertColor={alertColor}
           currentAlert={currentAlert}
           recentTrend={recentTrend}
+          history={probHistory}
           probabilityPct={prediction ? prediction.probability * 100 : null}
           onSendAlert={handleEvacuationAlert}
           canSendAlert={!!user && !userIsResident}
@@ -2068,25 +1724,19 @@ export default function Dashboard() {
             numeric: !modelLoading && prediction ? prediction.probability * 100 : null,
             decimals: 0,
             unit: !modelLoading && prediction ? '%' : undefined,
-            sub: prediction ? `Est. wind signal #${prediction.live_metrics.wind_signal}` : 'Forecast model',
+            sub: 'Model forecast',
             color: !prediction ? 'var(--text-muted)'
               : prediction.probability >= 0.75 ? '#ef4444' : prediction.probability >= 0.50 ? '#f97316' : prediction.probability >= 0.25 ? '#eab308' : '#22c55e',
-            badge: prediction ? 'Model prediction' : null,
             noData: !prediction,
             sparkline: probHistory,
           },
           {
-            label: 'Temperature',
-            value: forecast?.[0]?.temperature_c != null ? Math.round(forecast[0].temperature_c) : '—',
-            unit: forecast?.[0]?.temperature_c != null ? '°C' : undefined,
-            sub: weatherCondition,
-            color: 'var(--text-primary)',
-          },
-          {
             label: 'Wind',
-            value: forecast?.[0]?.wind_speed_kph != null ? Math.round(forecast[0].wind_speed_kph) : '—',
+            value: '—',
+            numeric: forecast?.[0]?.wind_speed_kph != null ? forecast[0].wind_speed_kph : null,
+            decimals: 0,
             unit: forecast?.[0]?.wind_speed_kph != null ? 'km/h' : undefined,
-            sub: prediction ? `Signal #${prediction.live_metrics.wind_signal}` : null,
+            sub: prediction ? (prediction.live_metrics.wind_signal > 0 ? `Wind signal #${prediction.live_metrics.wind_signal}` : 'No wind signal') : null,
             color: 'var(--text-primary)',
           },
         ]}
@@ -2108,58 +1758,26 @@ export default function Dashboard() {
               {t('dash.mapHint')}
             </div>
           </div>
-          {mapView === '2d' && (
-            <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <div style={{ width: 10, height: 10, borderRadius: '50%', background: REPORT_STATUS_COLORS.pending }} />
-                <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>{t('dash.pendingReport')}</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <div style={{ width: 10, height: 10, borderRadius: '50%', background: REPORT_STATUS_COLORS.verified }} />
-                <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>{t('dash.verifiedReport')}</span>
-              </div>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ width: 10, height: 10, borderRadius: '50%', background: REPORT_STATUS_COLORS.pending }} />
+              <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>{t('dash.pendingReport')}</span>
             </div>
-          )}
-          <div className="view-toggle-group" style={{ display: 'flex', gap: 0, background: 'var(--blue-mid)', border: '1px solid var(--blue-border)', borderRadius: 6, overflow: 'hidden' }}>
-            {['2d', '3d'].map(v => (
-              <button key={v} className="toggle-pill" onClick={() => chooseMapView(v)} style={{
-                padding: '5px 14px', fontSize: '0.7rem', fontWeight: 700,
-                letterSpacing: '0.06em', textTransform: 'uppercase', cursor: 'pointer', border: 'none',
-                background: mapView === v ? 'var(--accent)' : 'transparent',
-                color: mapView === v ? '#fff' : 'var(--text-muted)',
-                transition: 'all 0.2s',
-              }}>
-                {v === '2d' ? '2D View' : '3D View'}
-              </button>
-            ))}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ width: 10, height: 10, borderRadius: '50%', background: REPORT_STATUS_COLORS.verified }} />
+              <span style={{ fontSize: '0.68rem', color: 'var(--text-secondary)' }}>{t('dash.verifiedReport')}</span>
+            </div>
           </div>
         </div>
 
         <ExpandableMapFrame height={typeof window !== 'undefined' && window.innerWidth < 700 ? 'clamp(460px, 72vh, 620px)' : 'clamp(520px, 72vh, 780px)'}>
-        {mapView === '2d' ? (
-          <FloodMap
-            currentAlert={currentAlert}
-            rainfallMm={rainfallMm}
-            windSignal={prediction?.live_metrics?.wind_signal}
-            windDirectionDeg={prediction?.live_metrics?.wind_direction_deg}
-            condition={weatherCondition}
-          />
-        ) : (
-          <Suspense fallback={<div className="skeleton" style={{ width: '100%', height: '100%', minHeight: 360 }} role="status" aria-label="Loading 3D map" />}>
-          <FloodMap3D
-            probabilityPct={prediction ? Math.round(prediction.probability * 100) : null}
-            currentAlert={currentAlert}
-            boundary={TRIANGULO_BOUNDARY}
-            alertColors={ALERT_COLORS}
-            rainfallMm={rainfallMm}
-            windSignal={prediction?.live_metrics?.wind_signal}
-            windDirectionDeg={prediction?.live_metrics?.wind_direction_deg}
-            condition={weatherCondition}
-            minutely={minutelyForecast}
-            hourly={forecast}
-          />
-          </Suspense>
-        )}
+        <FloodMap
+          currentAlert={currentAlert}
+          rainfallMm={rainfallMm}
+          windSignal={prediction?.live_metrics?.wind_signal}
+          windDirectionDeg={prediction?.live_metrics?.wind_direction_deg}
+          condition={weatherCondition}
+        />
         </ExpandableMapFrame>
 
         {/* Cartographic legend — swatch, classification, threshold — rather
@@ -2198,13 +1816,6 @@ export default function Dashboard() {
       </div>
       </div>
 
-      {/* Charts: bars colored by level, trend line on top */}
-      <div className="dash-grid-2">
-        <FloodForecastChart />
-        <RainfallTrendCard />
-      </div>
-
-
       <div ref={tabAnchorRef} />
       <TabBar idPrefix="dash" label="Dashboard sections" tabs={tabs} active={activeTab} onChange={selectTab} />
 
@@ -2215,14 +1826,23 @@ export default function Dashboard() {
             <FloodForecast14Day />
           </div>
 
-          {/* ── Alert Classification Reference ───────────── */}
-          <CollapsibleSection
-            title="Alert Classification Reference"
-            subtitle="Thresholds and what to do"
-            defaultOpen={false}
-          >
-            <AlertLevelTable currentAlert={currentAlert} />
-          </CollapsibleSection>
+          <div style={{ marginBottom: 18 }}>
+            <FloodForecastChart />
+          </div>
+          <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: '0 0 18px' }}>
+            <Link to="/help#help-levels-title" className="fl-link">What do the alert levels mean?</Link>
+          </p>
+        </>
+      ))}
+
+      {renderPanel('rainfall', (
+        <>
+          <div style={{ marginBottom: 12 }}>
+            <RainfallTrendCard />
+          </div>
+          <p style={{ fontSize: '0.8rem', margin: '0 0 18px' }}>
+            <Link to="/rainfall" className="fl-link">See full rainfall details</Link>
+          </p>
         </>
       ))}
 

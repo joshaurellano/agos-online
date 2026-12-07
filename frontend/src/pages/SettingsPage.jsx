@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
 import { useLanguage } from '../hooks/useLanguage';
-import { useModelSelection } from '../hooks/useModelSelection';
 import { useDataSource } from '../hooks/useDataSource';
 import { useAccessibility, TEXT_SCALES } from '../hooks/useAccessibility';
 import { supabase } from '../lib/supabaseClient';
@@ -201,20 +200,15 @@ function AccessibilitySection() {
 
 function ForecastSection() {
   const { user } = useAuth();
-  const { modelKey, setModelKey, options } = useModelSelection();
   const { isMock } = useDataSource();
+
+  // Only developers (admin, dev build) get a data-source row; nobody else
+  // has anything to set here, so the section is not shown.
+  if (!(import.meta.env.DEV && isAdmin(user))) return null;
 
   return (
     <Section id="forecast" title="Forecast & data">
-      <Segmented
-        name="model"
-        legend="Prediction model"
-        description="Which trained algorithm powers the predictions and forecasts on every page."
-        value={modelKey}
-        onChange={setModelKey}
-        options={options.map((o) => ({ value: o.key, label: o.label }))}
-      />
-      {import.meta.env.DEV && isAdmin(user) && (
+      {(
         <div className="settings-row">
           <div className="settings-row-text">
             <div className="settings-label">Data source</div>

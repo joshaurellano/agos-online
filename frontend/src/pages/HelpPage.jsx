@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import {
   LuSearch, LuChevronDown, LuLayoutDashboard, LuWaves, LuCloudRain, LuSettings,
   LuPhoneCall, LuMapPin, LuX,
@@ -33,7 +33,7 @@ const QUICK_START = [
   { to: '/dashboard',         icon: LuLayoutDashboard, title: 'Check the status',   text: 'See the current alert level, flood chance and forecast.' },
   { to: '/know-your-hazards', icon: LuWaves,           title: 'Know your risk',     text: 'Find evacuation routes and what to do if flooding starts.' },
   { to: '/rainfall',          icon: LuCloudRain,       title: 'Check the rainfall', text: 'See how much rain fell in the last 24 hours or 7 days.' },
-  { to: '/settings',          icon: LuSettings,        title: 'Change settings',    text: 'Pick a language, text size, theme and forecast model.' },
+  { to: '/settings',          icon: LuSettings,        title: 'Change settings',    text: 'Pick a language, text size and theme.' },
 ];
 
 const FAQS = [
@@ -59,11 +59,7 @@ const FAQS = [
     items: [
       {
         q: 'How is the flood chance worked out?',
-        a: 'A trained machine-learning model (GRU, LSTM or CNN) uses recent rainfall, humidity, wind and weather forecast data to estimate how likely flooding is. The alert level comes from that chance: Normal below 25%, Advisory from 25%, Warning from 50% and Critical from 75%. It shows how likely a flood is, not how deep it will get.',
-      },
-      {
-        q: 'What are the GRU, LSTM and CNN choices?',
-        a: 'They are three different trained models that use the same data. You can switch between them with the Model buttons at the top of the page, or in Settings, to compare their results. Every page follows the model you pick.',
+        a: 'A trained machine-learning model uses recent rainfall, humidity, wind and weather forecast data to estimate how likely flooding is. The alert level comes from that chance: Normal below 25%, Advisory from 25%, Warning from 50% and Critical from 75%. It shows how likely a flood is, not how deep it will get.',
       },
       {
         q: 'How often does the data update?',
@@ -215,6 +211,14 @@ export default function HelpPage() {
   const { user } = useAuth();
   const { t } = useLanguage();
   const [query, setQuery] = useState('');
+  const { hash } = useLocation();
+
+  // Linked from the alert pill in the top bar (/help#help-levels-title).
+  useEffect(() => {
+    if (!hash) return;
+    document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' });
+  }, [hash]);
+
   const staffView = !!user && !isResident(user);
 
   const q = query.trim().toLowerCase();

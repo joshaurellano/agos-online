@@ -1,11 +1,13 @@
 import { useEffect, useRef } from 'react';
-import { NavLink } from 'react-router-dom';
+import { Link, NavLink } from 'react-router-dom';
 import {
-  LuLayoutDashboard, LuCloudRain, LuActivity, LuBellRing, LuSettings,
-  LuClipboardList, LuClipboardCheck, LuMegaphone, LuWaves, LuUserCog, LuUsers, LuUserPlus, LuRadio,
-  LuX, LuLogOut, LuLogIn, LuChevronLeft, LuChevronRight, LuCircleHelp, LuPhoneCall,
+  LuLayoutDashboard, LuActivity, LuBellRing, LuSettings,
+  LuClipboardList, LuClipboardCheck, LuMegaphone, LuWaves, LuUserCog, LuUsers, LuRadio,
+  LuX, LuLogOut, LuChevronLeft, LuChevronRight, LuCircleHelp,
+  LuCloudRain, LuPhoneCall,
 } from 'react-icons/lu';
 import { useAuth } from '../hooks/useAuth';
+import './sidebar-extras.css';
 import agosLogo from '../assets/agos-logo.png';
 import { isAdmin, isResident } from '../lib/roles';
 
@@ -18,22 +20,24 @@ import { isAdmin, isResident } from '../lib/roles';
 // sees a short list instead of scanning past moderation and account links
 // that don't apply to them.
 const NAV_ITEMS = [
-  { path: '/dashboard',         label: 'Dashboard',        icon: LuLayoutDashboard, group: 'community' },
-  { path: '/rainfall',          label: 'Rainfall',         icon: LuCloudRain,       group: 'community' },
-  { path: '/know-your-hazards', label: 'Know Your Risk', icon: LuWaves,        group: 'community' },
-  { path: '/alerts-log',        label: 'Alert Log',        icon: LuBellRing,        group: 'community' },
-  { path: '/emergency',         label: 'Emergency numbers', icon: LuPhoneCall,    group: 'community' },
-  { path: '/settings',          label: 'Settings',         icon: LuSettings,        group: 'community' },
-  { path: '/help',              label: 'Help',             icon: LuCircleHelp,      group: 'community' },
-  { path: '/reports',           label: 'Flood Log',        icon: LuClipboardList,   staffOnly: true, group: 'staff' },
-  { path: '/community-reports', label: 'Resident Reports', icon: LuMegaphone,       staffOnly: true, group: 'staff' },
-  { path: '/needs-assessment',  label: 'Needs Assessment', icon: LuClipboardCheck,  staffOnly: true, group: 'staff' },
-  { path: '/team-chat',         label: 'Team Coordination', icon: LuRadio,          staffOnly: true, group: 'staff' },
-  { path: '/analytics',         label: 'ML Analytics',     icon: LuActivity,        adminOnly: true, group: 'staff' },
-  { path: '/forecast-accuracy', label: 'Forecast vs Actual', icon: LuActivity,      adminOnly: true, group: 'staff' },
-  { path: '/staff',             label: 'Staff',            icon: LuUserCog,         adminOnly: true, group: 'staff' },
-  { path: '/residents',         label: 'Residents',        icon: LuUsers,           staffOnly: true, group: 'staff' },
-  { path: '/add-resident',      label: 'Add Resident',     icon: LuUserPlus,        staffOnly: true, group: 'staff' },
+  { path: '/dashboard',         label: 'Dashboard',         icon: LuLayoutDashboard, group: 'community' },
+  { path: '/rainfall',         label: 'Rainfall',          icon: LuCloudRain,       group: 'community' },
+  // { path: '/know-your-hazards', label: 'Know Your Risk',    icon: LuWaves,           group: 'community' },
+  { path: '/alerts-log',        label: 'Alert Log',         icon: LuBellRing,        group: 'community' },
+  { path: '/reports',           label: 'Flood Log',         icon: LuClipboardList,   staffOnly: true, group: 'staff' },
+  { path: '/community-reports', label: 'Resident Reports',  icon: LuMegaphone,       staffOnly: true, group: 'staff' },
+  // { path: '/team-chat',         label: 'Team Coordination', icon: LuRadio,           staffOnly: true, group: 'staff' },
+  { path: '/residents',         label: 'Residents',         icon: LuUsers,           staffOnly: true, group: 'staff' },
+  { path: '/needs-assessment',  label: 'Needs Assessment',  icon: LuClipboardCheck,  staffOnly: true, group: 'staff' },
+  { path: '/model',             label: 'Forecast accuracy', icon: LuActivity,        adminOnly: true, group: 'staff' },
+  { path: '/staff',             label: 'Staff accounts',    icon: LuUserCog,         adminOnly: true, group: 'staff' },
+];
+
+// Settings and Help are not daily destinations, so they sit in a small row
+// at the bottom instead of the main list.
+const UTILITY_ITEMS = [
+  { path: '/settings', label: 'Settings', icon: LuSettings },
+  { path: '/help',     label: 'Help',     icon: LuCircleHelp },
 ];
 
 const GROUP_LABELS = {
@@ -93,6 +97,7 @@ const COLLAPSE_STYLES = `
 export default function Sidebar({ mobileOpen, onClose, collapsed = false, onToggleCollapse }) {
   const { user, logout } = useAuth();
   const isAdminUser = isAdmin(user);
+  const isStaff = !!user && !isResident(user);
   const closeBtnRef = useRef(null);
   const wasOpen = useRef(false);
   const onCloseRef = useRef(onClose);
@@ -199,10 +204,44 @@ export default function Sidebar({ mobileOpen, onClose, collapsed = false, onTogg
               </div>
             );
           })}
+
+          <div className="sidebar-group" style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--blue-border)' }}>
+            <ul className="sidebar-list">
+              {UTILITY_ITEMS.map(({ path, label: text, icon: ItemIcon }) => (
+                <li key={path}>
+                  <NavLink
+                    to={path}
+                    onClick={onClose}
+                    title={collapsed ? text : undefined}
+                    className={({ isActive }) => `sidebar-link${isActive ? ' active' : ''}`}
+                  >
+                    <ItemIcon aria-hidden="true" />
+                    <span>{text}</span>
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </div>
         </nav>
 
+        {!isStaff && (
+          <div className={`sb-help${user ? ' sb-help--compact' : ''}`}>
+            <div className="sb-help-kicker">In an emergency</div>
+            <Link
+              to="/emergency"
+              onClick={onClose}
+              className="sb-help-btn"
+              title={collapsed ? 'Emergency numbers' : undefined}
+            >
+              <LuPhoneCall size={19} aria-hidden="true" />
+              <span>Emergency numbers</span>
+            </Link>
+            <p className="sb-help-note">Hotlines, hospitals and Red Cross for Naga City.</p>
+          </div>
+        )}
+
+        {user && (
         <div className="sidebar-account">
-          {user ? (
             <>
               <div className="sidebar-user" title={collapsed ? user.name : undefined}>
                 <div className="sidebar-avatar" aria-hidden="true">{initial}</div>
@@ -220,17 +259,8 @@ export default function Sidebar({ mobileOpen, onClose, collapsed = false, onTogg
                 <LuLogOut size={17} aria-hidden="true" /> <span className="sidebar-btn-label">Sign out</span>
               </button>
             </>
-          ) : (
-            <NavLink
-              to="/login"
-              onClick={onClose}
-              title={collapsed ? 'Staff sign in' : undefined}
-              className="btn btn-primary sidebar-account-btn"
-            >
-              <LuLogIn size={17} aria-hidden="true" /> <span className="sidebar-btn-label">Staff sign in</span>
-            </NavLink>
-          )}
         </div>
+        )}
       </aside>
     </>
   );

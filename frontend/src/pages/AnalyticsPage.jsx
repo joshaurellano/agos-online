@@ -240,7 +240,7 @@ const getAlertDetails = (probability) => {
 const pct = (fraction) => fraction == null ? '—' : `${(fraction * 100).toFixed(1)}%`;
 
 export default function AnalyticsPage() {
-  const { modelKey, activeModel, options: modelOptions, setModelKey } = useModelSelection();
+  const { modelKey, activeModel, options: modelOptions } = useModelSelection();
   const {
     perModel, comparisonDays, modelsCompared,
     loadingCompare, errorCompare,
@@ -253,8 +253,7 @@ export default function AnalyticsPage() {
 
   const modelUnavailable = !loadingCompare && (!!errorCompare || !modelsCompared.length);
 
-  // The 14-day curve for whichever algorithm is currently selected up in
-  // the Topbar switcher — real per_model forecast data, not a fabricated
+  // The 14-day curve for the algorithm in use — real per_model forecast data, not a fabricated
   // decay curve. Falls back to illustrative mock data only while the very
   // first fetch is still in flight or the backend is unreachable.
   const activeCurveData = useMemo(() => {
@@ -304,8 +303,7 @@ const algorithmCards = modelOptions.map((opt) => {
         </ErrorBanner>
       )}
 
-      {/* 1. 14-DAY PREDICTIVE ALERT CURVE — reflects whichever algorithm is
-          selected via the Topbar switcher */}
+      {/* 1. 14-DAY PREDICTIVE ALERT CURVE — uses the algorithm in use */}
       <div style={{ marginBottom: '20px', display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '20px' }}>
         <div className="card">
           <div className="card-title" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
@@ -375,8 +373,7 @@ const algorithmCards = modelOptions.map((opt) => {
 
       {/* 3. MULTI-ALGORITHM BENCHMARK PANEL — real per-model reliability
           metrics and live day-1 probabilities from /api/forecast-flood/compare.
-          Clicking a card switches the algorithm app-wide (same context the
-          Topbar switcher uses). */}
+          The algorithm in use is marked. */}
       <div className="card" style={{ marginBottom: '20px' }}>
         <div className="card-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <span>Multi-Algorithm Comparison</span>
@@ -386,20 +383,18 @@ const algorithmCards = modelOptions.map((opt) => {
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '20px', marginTop: '16px' }}>
           {algorithmCards.map((algo) => (
-            <button
+            <div
               key={algo.key}
-              onClick={() => setModelKey(algo.key)}
               style={{
-                textAlign: 'left', cursor: 'pointer', font: 'inherit',
+                textAlign: 'left', font: 'inherit',
                 background: 'var(--blue-mid)',
                 border: `1px solid ${algo.isSelected ? algo.color : 'var(--blue-border)'}`,
                 borderRadius: 'var(--radius-sm)', padding: '16px', position: 'relative', overflow: 'hidden',
               }}
-              title={`View the ${algo.fullLabel} forecast`}
             >
               {algo.isSelected && (
                 <div style={{ position: 'absolute', top: 0, right: 0, background: `${algo.color}20`, color: algo.color, padding: '4px 12px', fontSize: '0.65rem', fontWeight: 700, borderBottomLeftRadius: 'var(--radius-sm)' }}>
-                  ACTIVE
+                  IN USE
                 </div>
               )}
               <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '4px' }}>
@@ -443,7 +438,7 @@ const algorithmCards = modelOptions.map((opt) => {
                   <div style={{ height: '100%', width: `${algo.day1ProbPct ?? 0}%`, background: algo.color, transition: 'width 0.5s ease-in-out' }} />
                 </div>
               </div>
-            </button>
+            </div>
           ))}
         </div>
 

@@ -21,7 +21,7 @@ const PAGE_TITLES = {
   '/reports':         'Daily Flood Log',
   '/community-reports': 'Resident Reports',
   '/needs-assessment': 'Needs Assessment',
-  '/analytics':       'ML Analytics',
+  '/model':           'Forecast accuracy',
   '/alerts-log':      'Alert Log',
   '/settings':        'Settings',
   '/help':            'Help',
@@ -109,6 +109,8 @@ export default function MainLayout() {
         onClose={() => setSidebarOpen(false)}
         collapsed={collapsed}
         onToggleCollapse={toggleCollapsed}
+        alertLevel={alertLevel}
+        riskPct={prediction ? prediction.probability * 100 : null}
       />
       <div className="main-content">
         <GovBanner />

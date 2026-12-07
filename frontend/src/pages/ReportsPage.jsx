@@ -44,6 +44,7 @@ const zonesText = (zs) => {
   return ZONE_IDS.every(id => zs.includes(id)) ? 'All zones' : zs.map(id => `Z${id}`).join(', ');
 };
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
 // Local-date helpers (avoids UTC shifting the day in the Philippines).
 const pad = (n) => String(n).padStart(2, '0');
@@ -80,7 +81,8 @@ function exportCSV(entries) {
 // ─── Model forecast (from forecast_log) ───────────────────────────────────────
 // A flood counts as "predicted" when the model is at or above this level.
 const FORECAST_CUTOFF = 0.5;
-const LEAD_LABELS = [[0, 'Same day'], [1, '1 day before'], [2, '2 days before'], [3, '3 days before']];
+// Only the 1-day-before forecast is scored on the Forecast vs Actual page, so it is the only one shown.
+const LEAD_LABELS = [[1, '1 day before']];
 const RESULT_COLOR = { Hit: 'var(--green)', Missed: 'var(--red)', 'False alarm': '#f59e0b', Correct: 'var(--text-secondary)' };
 const fcResult = (p, flooded) => {
   const predicted = p >= FORECAST_CUTOFF;
@@ -117,7 +119,7 @@ function ForecastBox({ forecast, entry, admin }) {
           </div>
         </>
       )}
-      {admin && <Link to="/forecast-accuracy" className="fl-link" style={{ display: 'inline-block', marginTop: 8 }}>Full results</Link>}
+      {admin && <Link to="/model?tab=accuracy" className="fl-link" style={{ display: 'inline-block', marginTop: 8 }}>Full results</Link>}
     </div>
   );
 }
@@ -417,6 +419,17 @@ function MonthCalendar({ month, entries, forecasts, selected, onSelect, onMonthC
 
   const shift = (n) => onMonthChange(new Date(month.getFullYear(), month.getMonth() + n, 1));
   const now = new Date();
+
+  // Year list runs from the earliest logged year (or the year on screen) up to this year.
+  const minYear = Math.min(firstLogged ? Number(firstLogged.slice(0, 4)) : now.getFullYear(), month.getFullYear());
+  const years = [];
+  for (let y = now.getFullYear(); y >= minYear; y--) years.push(y);
+
+  // Jump to a month, clamped so it never lands in the future.
+  const goTo = (y, m) => {
+    const capped = y === now.getFullYear() ? Math.min(m, now.getMonth()) : m;
+    onMonthChange(new Date(y, capped, 1));
+  };
   const isCurrentMonth = month.getFullYear() === now.getFullYear() && month.getMonth() === now.getMonth();
 
   const CHIPS = [
@@ -433,14 +446,40 @@ function MonthCalendar({ month, entries, forecasts, selected, onSelect, onMonthC
           <button type="button" className="fl-icon-btn" onClick={() => shift(-1)} aria-label="Previous month">
             <LuChevronLeft size={18} aria-hidden="true" />
           </button>
-          <div className="fl-month-name">
-            {month.toLocaleDateString('en-PH', { month: 'long', year: 'numeric' })}
+          <div className="fl-month-pick">
+            <select
+              className="fl-select"
+              aria-label="Month"
+              value={month.getMonth()}
+              onChange={(e) => goTo(month.getFullYear(), Number(e.target.value))}
+            >
+              {MONTH_NAMES.map((name, i) => (
+                <option key={name} value={i} disabled={month.getFullYear() === now.getFullYear() && i > now.getMonth()}>{name}</option>
+              ))}
+            </select>
+            <select
+              className="fl-select"
+              aria-label="Year"
+              value={month.getFullYear()}
+              onChange={(e) => goTo(Number(e.target.value), month.getMonth())}
+            >
+              {years.map(y => <option key={y} value={y}>{y}</option>)}
+            </select>
           </div>
           <button type="button" className="fl-icon-btn" onClick={() => shift(1)} disabled={isCurrentMonth} aria-label="Next month">
             <LuChevronRight size={18} aria-hidden="true" />
           </button>
         </div>
         <div className="fl-tools">
+          <input
+            type="date"
+            className="fl-select fl-jump"
+            aria-label="Jump to date"
+            min={firstLogged ?? undefined}
+            max={today}
+            value={selected}
+            onChange={(e) => { if (e.target.value && e.target.value <= today) onSelect(e.target.value); }}
+          />
           <button type="button" className="btn btn-ghost fl-tool" onClick={onToday}>Today</button>
           <button type="button" className="btn btn-ghost fl-tool" onClick={onExport} disabled={entries.length === 0}>Export CSV</button>
           <button type="button" className="btn btn-ghost fl-tool" onClick={onExportPdf} disabled={!hasMonthEntries}>Export PDF</button>
@@ -532,16 +571,26 @@ export default function FloodLogPage() {
 
   const fetchEntries = useCallback(async () => {
     setLoading(true);
-    const { data, error } = await supabase
-      .from('flood_log')
-      .select('*')
-      .order('log_date', { ascending: false });
-    if (error) {
-      logger.error('flood_log fetch error:', error.message);
+    // Supabase caps a single request at 1000 rows, so read the log in pages.
+    const PAGE = 1000;
+    const all = [];
+    let failed = null;
+    for (let from = 0; ; from += PAGE) {
+      const { data, error } = await supabase
+        .from('flood_log')
+        .select('*')
+        .order('log_date', { ascending: false })
+        .range(from, from + PAGE - 1);
+      if (error) { failed = error; break; }
+      all.push(...(data ?? []));
+      if (!data || data.length < PAGE) break;
+    }
+    if (failed) {
+      logger.error('flood_log fetch error:', failed.message);
       setLoadErr('Could not load the log.');
     } else {
       setLoadErr('');
-      setEntries(data ?? []);
+      setEntries(all);
     }
     setLoading(false);
   }, []);
@@ -557,7 +606,7 @@ export default function FloodLogPage() {
       .from('forecast_log')
       .select('target_date, lead_days, probability')
       .eq('model_key', 'gru')
-      .lte('lead_days', 3)
+      .eq('lead_days', 1)
       .gte('target_date', from)
       .lte('target_date', to)
       .limit(500)
